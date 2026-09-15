@@ -21,6 +21,10 @@ class SandyConfig:
     reasoning_needs_info_confidence: float = 0.2
     reasoning_conflicted_confidence: float = 0.35
 
+    # Goals / Values thresholds for context relevance.
+    important_value_threshold: int = 70
+    high_priority_goal_threshold: int = 70
+
 
 
 def get_config() -> SandyConfig:

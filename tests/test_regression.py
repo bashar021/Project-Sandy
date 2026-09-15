@@ -78,6 +78,24 @@ def test_identity_memory_knowledge_conversation_and_context_coexist(kernel):
     assert reasoning_result.status in {"completed", "needs_information"}
     assert kernel.reasoning_store.get("reasoning-regression-1") is not None
 
+    goal = kernel.goals.create_goal(
+        "Regression Goal",
+        goal_id="goal-regression",
+        priority=70,
+        related_entity_ids=[project.entity_id],
+    )
+    value = kernel.goals.create_value(
+        "clarity", importance=75, value_id="value-regression"
+    )
+    kernel.goals.attach_value(goal.goal_id, value.value_id)
+    snapshot_with_goals = kernel.context.build_context_snapshot(
+        conversation_id=conversation.conversation_id
+    )
+    assert any(
+        item.goal_id == "goal-regression" for item in snapshot_with_goals.user_goals
+    )
+    assert kernel.goals is not None
+
 
 def test_state_persistence_across_reload(data_dir: Path):
     state = SandyState(data_dir / "sandy.db")
@@ -142,6 +160,7 @@ assert kernel.conversation is not None
 assert kernel.context is not None
 assert kernel.reasoning is not None
 assert kernel.reasoning_store is not None
+assert kernel.goals is not None
 """
     result = subprocess.run(
         [sys.executable, "-c", code],

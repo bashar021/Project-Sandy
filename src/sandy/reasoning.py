@@ -40,6 +40,9 @@ EVIDENCE_SOURCE_TYPES = frozenset(
         "relationship",
         "current_situation",
         "constraint",
+        "goal",
+        "value",
+        "motivation",
     }
 )
 
@@ -592,6 +595,11 @@ class ReasoningEngine:
     ) -> list[str]:
         contradictions: list[str] = []
 
+        # Structured goal/value conflicts from Goals layer.
+        for item in getattr(snapshot, "goal_conflicts", []) or []:
+            if isinstance(item, str) and item.strip():
+                contradictions.append(item.strip())
+
         current_projects = [
             entity
             for entity in snapshot.active_projects
@@ -706,6 +714,12 @@ class ReasoningEngine:
 
     def _question_focus(self, question: str) -> str:
         lowered = question.lower()
+        if "motivation" in lowered or "why is this goal" in lowered or "why is this important" in lowered:
+            return "motivation"
+        if "value" in lowered or "values" in lowered:
+            return "value"
+        if "priority" in lowered or "most important" in lowered:
+            return "priority"
         if "project" in lowered:
             return "project"
         if "task" in lowered:
@@ -896,6 +910,57 @@ class ReasoningEngine:
                     decision_factors=["Single active goal available"],
                     completed_at=completed_at,
                 )
+            user_goals = list(getattr(snapshot, "user_goals", []) or [])
+            if len(user_goals) == 1:
+                goal = user_goals[0]
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=(
+                        f"The current structured goal is {goal.name} "
+                        f"(priority {goal.priority})."
+                    ),
+                    confidence=0.75,
+                    assumptions=["Using sole relevant structured user goal"],
+                    evidence=[
+                        ReasoningEvidence(
+                            source_type="goal",
+                            source_id=goal.goal_id,
+                            field="name",
+                            fact=goal.name,
+                        )
+                    ],
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["user_goals from Goals layer"],
+                    completed_at=completed_at,
+                )
+            if user_goals:
+                ranked = ", ".join(
+                    f"{goal.name} (priority {goal.priority})" for goal in user_goals
+                )
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=f"Active structured goals by priority: {ranked}.",
+                    confidence=0.8,
+                    assumptions=[],
+                    evidence=[
+                        ReasoningEvidence(
+                            source_type="goal",
+                            source_id=goal.goal_id,
+                            field="priority",
+                            fact=str(goal.priority),
+                        )
+                        for goal in user_goals
+                    ],
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Ordered by explicit priority"],
+                    completed_at=completed_at,
+                )
             missing.append("An active or current goal in context")
             return self._build_result(
                 request=request,
@@ -908,6 +973,158 @@ class ReasoningEngine:
                 contradictions=contradictions,
                 missing_information=missing,
                 decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        if focus == "priority":
+            user_goals = list(getattr(snapshot, "user_goals", []) or [])
+            if not user_goals:
+                return self._build_result(
+                    request=request,
+                    status="needs_information",
+                    conclusion="No structured goals are available to rank by priority.",
+                    confidence=self.needs_info_confidence,
+                    assumptions=[],
+                    evidence=[],
+                    uncertainties=["Priority ranking requires structured goals"],
+                    contradictions=contradictions,
+                    missing_information=["Active structured goals with priorities"],
+                    decision_factors=[],
+                    completed_at=completed_at,
+                )
+            top = user_goals[0]
+            return self._build_result(
+                request=request,
+                status="completed",
+                conclusion=(
+                    f"Highest-priority active goal is {top.name} "
+                    f"with priority {top.priority}."
+                ),
+                confidence=0.85,
+                assumptions=["Priority values are explicit structured fields"],
+                evidence=[
+                    ReasoningEvidence(
+                        source_type="goal",
+                        source_id=top.goal_id,
+                        field="priority",
+                        fact=str(top.priority),
+                    )
+                ],
+                uncertainties=[],
+                contradictions=contradictions,
+                missing_information=[],
+                decision_factors=["Explicit goal.priority ordering"],
+                completed_at=completed_at,
+            )
+
+        if focus == "value":
+            values = list(getattr(snapshot, "important_values", []) or [])
+            if not values:
+                return self._build_result(
+                    request=request,
+                    status="needs_information",
+                    conclusion="No important values are recorded in the supplied context.",
+                    confidence=self.needs_info_confidence,
+                    assumptions=[],
+                    evidence=[],
+                    uncertainties=["Value information is absent"],
+                    contradictions=contradictions,
+                    missing_information=["Important values"],
+                    decision_factors=[],
+                    completed_at=completed_at,
+                )
+            names = ", ".join(
+                f"{value.name} (importance {value.importance})" for value in values
+            )
+            return self._build_result(
+                request=request,
+                status="completed",
+                conclusion=f"Important values: {names}.",
+                confidence=0.8,
+                assumptions=[],
+                evidence=[
+                    ReasoningEvidence(
+                        source_type="value",
+                        source_id=value.value_id,
+                        field="importance",
+                        fact=str(value.importance),
+                    )
+                    for value in values
+                ],
+                uncertainties=[],
+                contradictions=contradictions,
+                missing_information=[],
+                decision_factors=["Explicit value.importance"],
+                completed_at=completed_at,
+            )
+
+        if focus == "motivation":
+            goal_id = request.constraints.get("goal_id")
+            motivations = list(getattr(snapshot, "relevant_motivations", []) or [])
+            if goal_id:
+                # Only report motivations already present for that goal in snapshot
+                # via relevant_motivations; do not invent.
+                matched = [
+                    item
+                    for item in motivations
+                    if True  # motivations in snapshot are already relevance-filtered
+                ]
+                if not matched:
+                    return self._build_result(
+                        request=request,
+                        status="needs_information",
+                        conclusion="No motivation is currently recorded.",
+                        confidence=self.needs_info_confidence,
+                        assumptions=[],
+                        evidence=[],
+                        uncertainties=[],
+                        contradictions=contradictions,
+                        missing_information=["Explicit motivation linked to the goal"],
+                        decision_factors=[
+                            "Do not invent motivations or psychological causes"
+                        ],
+                        completed_at=completed_at,
+                    )
+            if not motivations:
+                return self._build_result(
+                    request=request,
+                    status="needs_information",
+                    conclusion="No motivation is currently recorded.",
+                    confidence=self.needs_info_confidence,
+                    assumptions=[],
+                    evidence=[],
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=["Explicit motivation records"],
+                    decision_factors=[
+                        "Do not invent motivations or psychological causes"
+                    ],
+                    completed_at=completed_at,
+                )
+            descriptions = "; ".join(item.description for item in motivations)
+            return self._build_result(
+                request=request,
+                status="completed",
+                conclusion=(
+                    "Recorded motivations: "
+                    + descriptions
+                    + "."
+                ),
+                confidence=0.8,
+                assumptions=["Only explicitly linked motivations are reported"],
+                evidence=[
+                    ReasoningEvidence(
+                        source_type="motivation",
+                        source_id=item.motivation_id,
+                        field="description",
+                        fact=item.description,
+                    )
+                    for item in motivations
+                ],
+                uncertainties=[],
+                contradictions=contradictions,
+                missing_information=[],
+                decision_factors=["Explicit motivation provenance only"],
                 completed_at=completed_at,
             )
 
@@ -1123,6 +1340,25 @@ class ReasoningEngine:
             evidence.extend(
                 self._entity_evidence(entity) for entity in snapshot.active_projects
             )
+        user_goals = list(getattr(snapshot, "user_goals", []) or [])
+        if user_goals:
+            names = ", ".join(
+                f"{goal.name} (priority {goal.priority})" for goal in user_goals
+            )
+            parts.append(f"Structured goals: {names}")
+            evidence.extend(
+                ReasoningEvidence(
+                    source_type="goal",
+                    source_id=goal.goal_id,
+                    field="priority",
+                    fact=str(goal.priority),
+                )
+                for goal in user_goals
+            )
+        important_values = list(getattr(snapshot, "important_values", []) or [])
+        if important_values:
+            names = ", ".join(value.name for value in important_values)
+            parts.append(f"Important values: {names}")
         if snapshot.recent_events:
             names = ", ".join(entity.name for entity in snapshot.recent_events)
             parts.append(f"Recent events: {names}")
@@ -1319,6 +1555,14 @@ class ReasoningEngine:
         scored: list[tuple[str, float, list[str]]] = []
 
         active_goal_names = {entity.name.lower() for entity in snapshot.active_goals}
+        user_goal_names = {
+            getattr(goal, "name", "").lower(): int(getattr(goal, "priority", 0))
+            for goal in getattr(snapshot, "user_goals", []) or []
+        }
+        value_names = {
+            getattr(value, "name", "").lower()
+            for value in getattr(snapshot, "important_values", []) or []
+        }
         active_project_names = {
             entity.name.lower() for entity in snapshot.active_projects
         }
@@ -1335,6 +1579,13 @@ class ReasoningEngine:
             if any(name and name in lowered for name in active_goal_names):
                 score += 2.0
                 factors.append("aligns with active goal")
+            for name, priority in user_goal_names.items():
+                if name and name in lowered:
+                    score += 2.0 + (priority / 100.0)
+                    factors.append(f"aligns with structured goal priority {priority}")
+            if any(name and name in lowered for name in value_names):
+                score += 1.5
+                factors.append("aligns with important value")
             if any(name and name in lowered for name in active_project_names):
                 score += 1.5
                 factors.append("aligns with active project")

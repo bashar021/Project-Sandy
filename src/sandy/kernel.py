@@ -2,6 +2,7 @@ from .config import SandyConfig, get_config
 from .context import ContextService
 from .conversation import ConversationStore
 from .conversation_service import ConversationService
+from .goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from .identity import SandyIdentity, load_or_create_identity
 from .knowledge import KnowledgeStore
 from .memory import MemoryStore
@@ -25,6 +26,7 @@ class SandyKernel:
         context: ContextService,
         reasoning: ReasoningEngine,
         reasoning_store: ReasoningStore,
+        goals: GoalsService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -35,12 +37,14 @@ class SandyKernel:
         self.context = context
         self.reasoning = reasoning
         self.reasoning_store = reasoning_store
+        self.goals = goals
 
     def start(self) -> None:
         self.state.initialize()
         self.memory.initialize()
         self.knowledge.initialize()
         self.conversation.store.initialize()
+        self.goals.initialize()
         self.context.initialize()
         self.reasoning_store.initialize()
 
@@ -64,7 +68,7 @@ def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel with context and reasoning support."""
+    """Build a fully wired Sandy kernel including goals/values/motivation."""
     if config is None:
         config = get_config()
 
@@ -92,12 +96,22 @@ def create_kernel(
         context_window=config.conversation_context_window,
     )
 
+    goals = GoalsService(
+        goals=GoalStore(state),
+        values=ValueStore(state),
+        motivations=MotivationStore(state),
+        important_value_threshold=config.important_value_threshold,
+        high_priority_threshold=config.high_priority_goal_threshold,
+    )
+    goals.initialize()
+
     world = WorldStore(state)
     context = ContextService(
         world=world,
         identity=identity,
         conversation=conversation,
         recent_events_limit=config.recent_events_limit,
+        goals_service=goals,
     )
     context.initialize()
 
@@ -121,6 +135,7 @@ def create_kernel(
         context=context,
         reasoning=reasoning,
         reasoning_store=reasoning_store,
+        goals=goals,
     )
 
 

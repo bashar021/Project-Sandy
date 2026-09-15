@@ -8,6 +8,7 @@ from src.sandy.config import SandyConfig
 from src.sandy.context import ContextService
 from src.sandy.conversation import ConversationStore
 from src.sandy.conversation_service import ConversationService
+from src.sandy.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.identity import load_or_create_identity
 from src.sandy.kernel import SandyKernel, create_kernel
 from src.sandy.model import MockModel
@@ -63,11 +64,25 @@ def world_store(state: SandyState) -> WorldStore:
 
 
 @pytest.fixture
+def goals_service(state: SandyState, config: SandyConfig) -> GoalsService:
+    service = GoalsService(
+        goals=GoalStore(state),
+        values=ValueStore(state),
+        motivations=MotivationStore(state),
+        important_value_threshold=config.important_value_threshold,
+        high_priority_threshold=config.high_priority_goal_threshold,
+    )
+    service.initialize()
+    return service
+
+
+@pytest.fixture
 def context_service(
     world_store: WorldStore,
     state: SandyState,
     conversation_service: ConversationService,
     config: SandyConfig,
+    goals_service: GoalsService,
 ) -> ContextService:
     identity = load_or_create_identity(state)
     service = ContextService(
@@ -75,6 +90,7 @@ def context_service(
         identity=identity,
         conversation=conversation_service,
         recent_events_limit=config.recent_events_limit,
+        goals_service=goals_service,
     )
     service.initialize()
     return service

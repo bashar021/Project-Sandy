@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .conversation import Conversation, ConversationMessage
 from .conversation_service import ConversationService
@@ -13,6 +13,9 @@ from .world import (
     WorldRelationship,
     WorldStore,
 )
+
+if TYPE_CHECKING:
+    from .goals import Goal, GoalsService, Motivation, Value
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,12 @@ class ContextSnapshot:
     relationships: list[WorldRelationship]
     current_situation: CurrentSituation
     created_at: str
+    # Structured Goals / Values / Motivation layer (additive; defaults keep
+    # existing callers/tests compatible). Distinct from world-model active_goals.
+    user_goals: list[Any] = field(default_factory=list)
+    important_values: list[Any] = field(default_factory=list)
+    relevant_motivations: list[Any] = field(default_factory=list)
+    goal_conflicts: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -57,6 +66,15 @@ class ContextSnapshot:
 
         def entities(items: list[WorldEntity]) -> list[dict[str, Any]]:
             return [asdict(item) for item in items]
+
+        def model_dicts(items: list[Any]) -> list[dict[str, Any]]:
+            result: list[dict[str, Any]] = []
+            for item in items:
+                if hasattr(item, "to_dict"):
+                    result.append(item.to_dict())
+                else:
+                    result.append(asdict(item))
+            return result
 
         situation = self.current_situation
         return {
@@ -88,6 +106,10 @@ class ContextSnapshot:
                 "notes": situation.notes,
             },
             "created_at": self.created_at,
+            "user_goals": model_dicts(self.user_goals),
+            "important_values": model_dicts(self.important_values),
+            "relevant_motivations": model_dicts(self.relevant_motivations),
+            "goal_conflicts": list(self.goal_conflicts),
         }
 
 
@@ -113,11 +135,13 @@ class ContextService:
         identity: SandyIdentity,
         conversation: ConversationService | None = None,
         recent_events_limit: int = 5,
+        goals_service: GoalsService | None = None,
     ) -> None:
         self.world = world
         self.identity = identity
         self.conversation = conversation
         self.recent_events_limit = recent_events_limit
+        self.goals_service = goals_service
 
     def initialize(self) -> None:
         self.world.initialize()
@@ -444,6 +468,38 @@ class ContextService:
             )
         ]
 
+        situation = self.get_current_situation()
+        user_goals: list[Any] = []
+        important_values: list[Any] = []
+        relevant_motivations: list[Any] = []
+        goal_conflicts: list[str] = []
+        if self.goals_service is not None:
+            active_ids = {entity.entity_id for entity in active_projects + active_tasks}
+            if situation.active_project is not None:
+                active_ids.add(situation.active_project.entity_id)
+            if situation.active_task is not None:
+                active_ids.add(situation.active_task.entity_id)
+            user_goals = self.goals_service.relevant_goals(
+                active_entity_ids=active_ids,
+                current_focus=situation.current_focus,
+            )
+            # Important values: globally important + values linked to relevant goals.
+            important = {
+                value.value_id: value
+                for value in self.goals_service.list_important_values()
+            }
+            for goal in user_goals:
+                for value in self.goals_service.list_goal_values(goal.goal_id):
+                    important[value.value_id] = value
+            important_values = sorted(
+                important.values(),
+                key=lambda item: (-item.importance, item.value_id),
+            )
+            relevant_motivations = self.goals_service.relevant_motivations_for_goals(
+                user_goals
+            )
+            goal_conflicts = self.goals_service.detect_conflicts()
+
         return ContextSnapshot(
             identity={
                 "name": self.identity.name,
@@ -463,6 +519,10 @@ class ContextService:
             relevant_places=places,
             relevant_organizations=organizations,
             relationships=relationships,
-            current_situation=self.get_current_situation(),
+            current_situation=situation,
             created_at=self._now(),
+            user_goals=user_goals,
+            important_values=important_values,
+            relevant_motivations=relevant_motivations,
+            goal_conflicts=goal_conflicts,
         )

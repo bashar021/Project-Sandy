@@ -15,6 +15,7 @@ from .world import (
 )
 
 if TYPE_CHECKING:
+    from .agency import AgencyService
     from .goals import Goal, GoalsService, Motivation, Value
     from .personality import PersonalityService
     from .planning import PlanningService
@@ -70,6 +71,11 @@ class ContextSnapshot:
     interaction_preferences: Any | None = None
     relationship_profile: Any | None = None
     presence_state: Any | None = None
+    # Agency / Action slice (additive).
+    pending_actions: list[Any] = field(default_factory=list)
+    awaiting_approval_actions: list[Any] = field(default_factory=list)
+    recent_action_outcomes: list[Any] = field(default_factory=list)
+    recent_action_failures: list[Any] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -152,6 +158,10 @@ class ContextSnapshot:
                 and hasattr(self.presence_state, "to_dict")
                 else self.presence_state
             ),
+            "pending_actions": model_dicts(self.pending_actions),
+            "awaiting_approval_actions": model_dicts(self.awaiting_approval_actions),
+            "recent_action_outcomes": model_dicts(self.recent_action_outcomes),
+            "recent_action_failures": model_dicts(self.recent_action_failures),
         }
 
 
@@ -180,6 +190,7 @@ class ContextService:
         goals_service: GoalsService | None = None,
         planning_service: PlanningService | None = None,
         personality_service: PersonalityService | None = None,
+        agency_service: AgencyService | None = None,
     ) -> None:
         self.world = world
         self.identity = identity
@@ -188,6 +199,7 @@ class ContextService:
         self.goals_service = goals_service
         self.planning_service = planning_service
         self.personality_service = personality_service
+        self.agency_service = agency_service
 
     def initialize(self) -> None:
         self.world.initialize()
@@ -574,6 +586,17 @@ class ContextService:
             if conversation_id is not None:
                 presence_state = self.personality_service.get_presence(conversation_id)
 
+        pending_actions: list[Any] = []
+        awaiting_approval_actions: list[Any] = []
+        recent_action_outcomes: list[Any] = []
+        recent_action_failures: list[Any] = []
+        if self.agency_service is not None:
+            agency_slice = self.agency_service.context_slice()
+            pending_actions = agency_slice["pending_actions"]
+            awaiting_approval_actions = agency_slice["awaiting_approval_actions"]
+            recent_action_outcomes = agency_slice["recent_action_outcomes"]
+            recent_action_failures = agency_slice["recent_action_failures"]
+
         return ContextSnapshot(
             identity={
                 "name": self.identity.name,
@@ -608,4 +631,8 @@ class ContextService:
             interaction_preferences=interaction_preferences,
             relationship_profile=relationship_profile,
             presence_state=presence_state,
+            pending_actions=pending_actions,
+            awaiting_approval_actions=awaiting_approval_actions,
+            recent_action_outcomes=recent_action_outcomes,
+            recent_action_failures=recent_action_failures,
         )

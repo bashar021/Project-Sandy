@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from src.sandy.agency import AgencyService
 from src.sandy.config import SandyConfig
 from src.sandy.context import ContextService
 from src.sandy.conversation import ConversationStore
@@ -111,6 +112,20 @@ def planning_service(
 
 
 @pytest.fixture
+def agency_service(state: SandyState, config: SandyConfig) -> AgencyService:
+    service = AgencyService(
+        state,
+        agency_enabled=config.agency_enabled,
+        require_approval_for_high_risk=config.require_approval_for_high_risk,
+        require_approval_for_medium_risk=config.require_approval_for_medium_risk,
+        max_action_attempts=config.max_action_attempts,
+        recent_action_limit=config.recent_action_limit,
+    )
+    service.initialize()
+    return service
+
+
+@pytest.fixture
 def context_service(
     world_store: WorldStore,
     state: SandyState,
@@ -119,6 +134,7 @@ def context_service(
     goals_service: GoalsService,
     planning_service: PlanningService,
     personality_service: PersonalityService,
+    agency_service: AgencyService,
 ) -> ContextService:
     identity = load_or_create_identity(state)
     service = ContextService(
@@ -129,6 +145,7 @@ def context_service(
         goals_service=goals_service,
         planning_service=planning_service,
         personality_service=personality_service,
+        agency_service=agency_service,
     )
     service.initialize()
     return service

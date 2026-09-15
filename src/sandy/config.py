@@ -30,6 +30,12 @@ class SandyConfig:
     max_open_decisions: int = 5
     max_active_predictions: int = 5
 
+    # Agency / Action — Controlled.
+    agency_enabled: bool = True
+    require_approval_for_high_risk: bool = True
+    require_approval_for_medium_risk: bool = False
+    max_action_attempts: int = 1
+    recent_action_limit: int = 5
 
 
 def get_config() -> SandyConfig:

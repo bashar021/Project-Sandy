@@ -1,3 +1,4 @@
+from .agency import AgencyService
 from .config import SandyConfig, get_config
 from .context import ContextService
 from .conversation import ConversationStore
@@ -31,6 +32,7 @@ class SandyKernel:
         goals: GoalsService,
         planning: PlanningService,
         personality: PersonalityService,
+        agency: AgencyService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -52,6 +54,8 @@ class SandyKernel:
         self.relationship = personality
         self.relationship_store = personality.relationship_store
         self.presence = personality
+        self.agency = agency
+        self.capability_store = agency.capabilities
 
     def start(self) -> None:
         self.state.initialize()
@@ -61,6 +65,7 @@ class SandyKernel:
         self.goals.initialize()
         self.planning.initialize()
         self.personality.initialize()
+        self.agency.initialize()
         self.context.initialize()
         self.reasoning_store.initialize()
 
@@ -84,7 +89,7 @@ def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel including personality/presence/relationship."""
+    """Build a fully wired Sandy kernel including agency/action control."""
     if config is None:
         config = get_config()
 
@@ -147,6 +152,16 @@ def create_kernel(
     )
     planning.initialize()
 
+    agency = AgencyService(
+        state,
+        agency_enabled=config.agency_enabled,
+        require_approval_for_high_risk=config.require_approval_for_high_risk,
+        require_approval_for_medium_risk=config.require_approval_for_medium_risk,
+        max_action_attempts=config.max_action_attempts,
+        recent_action_limit=config.recent_action_limit,
+    )
+    agency.initialize()
+
     world = WorldStore(state)
     context = ContextService(
         world=world,
@@ -156,6 +171,7 @@ def create_kernel(
         goals_service=goals,
         planning_service=planning,
         personality_service=personality,
+        agency_service=agency,
     )
     context.initialize()
 
@@ -172,6 +188,7 @@ def create_kernel(
         goals=goals,
         planning=planning,
         personality=personality,
+        agency=agency,
     )
 
 

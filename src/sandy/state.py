@@ -9,10 +9,15 @@ class SandyState:
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path
 
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path)
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
     def initialize(self) -> None:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with sqlite3.connect(self.database_path) as connection:
+        with self._connect() as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS system_state (
@@ -27,7 +32,7 @@ class SandyState:
         query: str,
         parameters: tuple[Any, ...] = (),
     ) -> None:
-        with sqlite3.connect(self.database_path) as connection:
+        with self._connect() as connection:
             connection.execute(query, parameters)
 
     def fetch_one(
@@ -35,7 +40,7 @@ class SandyState:
         query: str,
         parameters: tuple[Any, ...] = (),
     ) -> tuple[Any, ...] | None:
-        with sqlite3.connect(self.database_path) as connection:
+        with self._connect() as connection:
             return connection.execute(
                 query,
                 parameters,
@@ -46,7 +51,7 @@ class SandyState:
         query: str,
         parameters: tuple[Any, ...] = (),
     ) -> list[tuple[Any, ...]]:
-        with sqlite3.connect(self.database_path) as connection:
+        with self._connect() as connection:
             return connection.execute(
                 query,
                 parameters,

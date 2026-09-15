@@ -45,6 +45,7 @@ class KnowledgeStore:
                 knowledge_id TEXT PRIMARY KEY,
                 knowledge_type TEXT NOT NULL,
                 subject TEXT NOT NULL,
+                content TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )

@@ -16,7 +16,9 @@ from .world import (
 
 if TYPE_CHECKING:
     from .agency import AgencyService
+    from .agents import AgentService
     from .goals import Goal, GoalsService, Motivation, Value
+    from .learning import LearningService
     from .personality import PersonalityService
     from .planning import PlanningService
 
@@ -76,6 +78,12 @@ class ContextSnapshot:
     awaiting_approval_actions: list[Any] = field(default_factory=list)
     recent_action_outcomes: list[Any] = field(default_factory=list)
     recent_action_failures: list[Any] = field(default_factory=list)
+    # Capability / Multi-Agent / Learning slice (additive).
+    active_agents: list[Any] = field(default_factory=list)
+    active_agent_tasks: list[Any] = field(default_factory=list)
+    recent_experiences: list[Any] = field(default_factory=list)
+    pending_learning_signals: list[Any] = field(default_factory=list)
+    recent_learning_signals: list[Any] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -162,6 +170,11 @@ class ContextSnapshot:
             "awaiting_approval_actions": model_dicts(self.awaiting_approval_actions),
             "recent_action_outcomes": model_dicts(self.recent_action_outcomes),
             "recent_action_failures": model_dicts(self.recent_action_failures),
+            "active_agents": model_dicts(self.active_agents),
+            "active_agent_tasks": model_dicts(self.active_agent_tasks),
+            "recent_experiences": model_dicts(self.recent_experiences),
+            "pending_learning_signals": model_dicts(self.pending_learning_signals),
+            "recent_learning_signals": model_dicts(self.recent_learning_signals),
         }
 
 
@@ -191,6 +204,8 @@ class ContextService:
         planning_service: PlanningService | None = None,
         personality_service: PersonalityService | None = None,
         agency_service: AgencyService | None = None,
+        agent_service: AgentService | None = None,
+        learning_service: LearningService | None = None,
     ) -> None:
         self.world = world
         self.identity = identity
@@ -200,6 +215,8 @@ class ContextService:
         self.planning_service = planning_service
         self.personality_service = personality_service
         self.agency_service = agency_service
+        self.agent_service = agent_service
+        self.learning_service = learning_service
 
     def initialize(self) -> None:
         self.world.initialize()
@@ -597,6 +614,22 @@ class ContextService:
             recent_action_outcomes = agency_slice["recent_action_outcomes"]
             recent_action_failures = agency_slice["recent_action_failures"]
 
+        active_agents: list[Any] = []
+        active_agent_tasks: list[Any] = []
+        if self.agent_service is not None:
+            agent_slice = self.agent_service.context_slice()
+            active_agents = agent_slice["active_agents"]
+            active_agent_tasks = agent_slice["active_agent_tasks"]
+
+        recent_experiences: list[Any] = []
+        pending_learning_signals: list[Any] = []
+        recent_learning_signals: list[Any] = []
+        if self.learning_service is not None:
+            learning_slice = self.learning_service.context_slice()
+            recent_experiences = learning_slice["recent_experiences"]
+            pending_learning_signals = learning_slice["pending_learning_signals"]
+            recent_learning_signals = learning_slice["recent_learning_signals"]
+
         return ContextSnapshot(
             identity={
                 "name": self.identity.name,
@@ -635,4 +668,9 @@ class ContextService:
             awaiting_approval_actions=awaiting_approval_actions,
             recent_action_outcomes=recent_action_outcomes,
             recent_action_failures=recent_action_failures,
+            active_agents=active_agents,
+            active_agent_tasks=active_agent_tasks,
+            recent_experiences=recent_experiences,
+            pending_learning_signals=pending_learning_signals,
+            recent_learning_signals=recent_learning_signals,
         )

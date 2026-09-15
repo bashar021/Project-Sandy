@@ -1,4 +1,5 @@
 from .agency import AgencyService
+from .agents import AgentService
 from .config import SandyConfig, get_config
 from .context import ContextService
 from .conversation import ConversationStore
@@ -6,6 +7,7 @@ from .conversation_service import ConversationService
 from .goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from .identity import SandyIdentity, load_or_create_identity
 from .knowledge import KnowledgeStore
+from .learning import LearningService
 from .memory import MemoryStore
 from .model import MockModel, ModelInterface
 from .personality import PersonalityService
@@ -33,6 +35,8 @@ class SandyKernel:
         planning: PlanningService,
         personality: PersonalityService,
         agency: AgencyService,
+        agents: AgentService,
+        learning: LearningService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -56,6 +60,12 @@ class SandyKernel:
         self.presence = personality
         self.agency = agency
         self.capability_store = agency.capabilities
+        self.capabilities = agency
+        self.agents = agents
+        self.agent_store = agents.store
+        self.learning = learning
+        self.experience_store = learning.experiences
+        self.learning_store = learning.signals
 
     def start(self) -> None:
         self.state.initialize()
@@ -66,6 +76,8 @@ class SandyKernel:
         self.planning.initialize()
         self.personality.initialize()
         self.agency.initialize()
+        self.agents.initialize()
+        self.learning.initialize()
         self.context.initialize()
         self.reasoning_store.initialize()
 
@@ -89,7 +101,7 @@ def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel including agency/action control."""
+    """Build a fully wired Sandy kernel including agents and learning."""
     if config is None:
         config = get_config()
 
@@ -162,6 +174,25 @@ def create_kernel(
     )
     agency.initialize()
 
+    agents = AgentService(
+        state,
+        agency,
+        agent_execution_enabled=config.agent_execution_enabled,
+        max_agent_delegation_depth=config.max_agent_delegation_depth,
+        max_agent_iterations=config.max_agent_iterations,
+        recent_agent_task_limit=config.recent_agent_task_limit,
+    )
+    agents.initialize()
+
+    learning = LearningService(
+        state,
+        memory=memory,
+        learning_enabled=config.learning_enabled,
+        recent_experience_limit=config.recent_experience_limit,
+        recent_learning_signal_limit=config.recent_learning_signal_limit,
+    )
+    learning.initialize()
+
     world = WorldStore(state)
     context = ContextService(
         world=world,
@@ -172,6 +203,8 @@ def create_kernel(
         planning_service=planning,
         personality_service=personality,
         agency_service=agency,
+        agent_service=agents,
+        learning_service=learning,
     )
     context.initialize()
 
@@ -189,6 +222,8 @@ def create_kernel(
         planning=planning,
         personality=personality,
         agency=agency,
+        agents=agents,
+        learning=learning,
     )
 
 

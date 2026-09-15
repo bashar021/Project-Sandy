@@ -37,6 +37,15 @@ class SandyConfig:
     max_action_attempts: int = 1
     recent_action_limit: int = 5
 
+    # Capability / Multi-Agent / Learning — Basic.
+    max_agent_delegation_depth: int = 1
+    max_agent_iterations: int = 3
+    recent_experience_limit: int = 5
+    recent_learning_signal_limit: int = 5
+    recent_agent_task_limit: int = 5
+    agent_execution_enabled: bool = True
+    learning_enabled: bool = True
+
 
 def get_config() -> SandyConfig:
     return SandyConfig()

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from src.sandy.agency import AgencyService
+from src.sandy.agents import AgentService
 from src.sandy.config import SandyConfig
 from src.sandy.context import ContextService
 from src.sandy.conversation import ConversationStore
@@ -12,6 +13,8 @@ from src.sandy.conversation_service import ConversationService
 from src.sandy.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.identity import load_or_create_identity
 from src.sandy.kernel import SandyKernel, create_kernel
+from src.sandy.learning import LearningService
+from src.sandy.memory import MemoryStore
 from src.sandy.model import MockModel
 from src.sandy.personality import PersonalityService
 from src.sandy.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
@@ -126,6 +129,39 @@ def agency_service(state: SandyState, config: SandyConfig) -> AgencyService:
 
 
 @pytest.fixture
+def agent_service(
+    state: SandyState,
+    config: SandyConfig,
+    agency_service: AgencyService,
+) -> AgentService:
+    service = AgentService(
+        state,
+        agency_service,
+        agent_execution_enabled=config.agent_execution_enabled,
+        max_agent_delegation_depth=config.max_agent_delegation_depth,
+        max_agent_iterations=config.max_agent_iterations,
+        recent_agent_task_limit=config.recent_agent_task_limit,
+    )
+    service.initialize()
+    return service
+
+
+@pytest.fixture
+def learning_service(state: SandyState, config: SandyConfig) -> LearningService:
+    memory = MemoryStore(state)
+    memory.initialize()
+    service = LearningService(
+        state,
+        memory=memory,
+        learning_enabled=config.learning_enabled,
+        recent_experience_limit=config.recent_experience_limit,
+        recent_learning_signal_limit=config.recent_learning_signal_limit,
+    )
+    service.initialize()
+    return service
+
+
+@pytest.fixture
 def context_service(
     world_store: WorldStore,
     state: SandyState,
@@ -135,6 +171,8 @@ def context_service(
     planning_service: PlanningService,
     personality_service: PersonalityService,
     agency_service: AgencyService,
+    agent_service: AgentService,
+    learning_service: LearningService,
 ) -> ContextService:
     identity = load_or_create_identity(state)
     service = ContextService(
@@ -146,6 +184,8 @@ def context_service(
         planning_service=planning_service,
         personality_service=personality_service,
         agency_service=agency_service,
+        agent_service=agent_service,
+        learning_service=learning_service,
     )
     service.initialize()
     return service

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Protocol
 from uuid import uuid4
@@ -21,6 +21,23 @@ CAPABILITY_CATEGORIES = frozenset(
         "external_service",
         "test",
     }
+)
+
+CAPABILITY_HEALTH = frozenset(
+    {"available", "disabled", "unavailable", "degraded", "unknown"}
+)
+REQUIREMENT_TYPES = frozenset(
+    {
+        "configuration",
+        "permission",
+        "parameter",
+        "environment",
+        "dependency",
+        "approval",
+    }
+)
+CAPABILITY_SOURCES = frozenset(PROVENANCE_SOURCES) | frozenset(
+    {"builtin", "user", "plugin", "test"}
 )
 
 ACTION_STATUSES = frozenset(
@@ -135,9 +152,53 @@ class Capability:
     source: str
     created_at: str
     updated_at: str
+    input_schema: dict[str, Any] = field(default_factory=dict)
+    output_schema: dict[str, Any] = field(default_factory=dict)
+    preconditions: tuple[str, ...] = ()
+    limitations: tuple[str, ...] = ()
+    supported_operations: tuple[str, ...] = ()
+    version: str = "1.0"
+    provider: str = "system"
+    health_status: str = "unknown"
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["preconditions"] = list(self.preconditions)
+        payload["limitations"] = list(self.limitations)
+        payload["supported_operations"] = list(self.supported_operations)
+        return payload
+
+
+@dataclass(frozen=True)
+class CapabilityRequirement:
+    requirement_id: str
+    capability_id: str
+    requirement_type: str
+    description: str
+    required: bool
+    source: str
+    created_at: str
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class CapabilityValidationResult:
+    available: bool
+    enabled: bool
+    requirements_met: bool
+    requires_approval: bool
+    risk_level: str | None
+    missing_requirements: tuple[str, ...]
+    reason: str
+    health_status: str
+    capability_id: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["missing_requirements"] = list(self.missing_requirements)
+        return payload
 
 
 @dataclass(frozen=True)
@@ -292,10 +353,19 @@ class CapabilityStore:
                 requires_approval INTEGER NOT NULL DEFAULT 1,
                 source TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                input_schema TEXT NOT NULL DEFAULT '{}',
+                output_schema TEXT NOT NULL DEFAULT '{}',
+                preconditions TEXT NOT NULL DEFAULT '[]',
+                limitations TEXT NOT NULL DEFAULT '[]',
+                supported_operations TEXT NOT NULL DEFAULT '[]',
+                version TEXT NOT NULL DEFAULT '1.0',
+                provider TEXT NOT NULL DEFAULT 'system',
+                health_status TEXT NOT NULL DEFAULT 'unknown'
             )
             """
         )
+        self._ensure_metadata_columns()
         self.state.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_capabilities_enabled
@@ -308,6 +378,44 @@ class CapabilityStore:
             ON capabilities (risk_level)
             """
         )
+        self.state.execute(
+            """
+            CREATE TABLE IF NOT EXISTS capability_requirements (
+                requirement_id TEXT PRIMARY KEY,
+                capability_id TEXT NOT NULL,
+                requirement_type TEXT NOT NULL,
+                description TEXT NOT NULL,
+                required INTEGER NOT NULL DEFAULT 1,
+                source TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (capability_id) REFERENCES capabilities(capability_id)
+                    ON DELETE CASCADE
+            )
+            """
+        )
+        self.state.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_capability_requirements_cap
+            ON capability_requirements (capability_id)
+            """
+        )
+
+    def _ensure_metadata_columns(self) -> None:
+        rows = self.state.fetch_all("PRAGMA table_info(capabilities)")
+        existing = {row[1] for row in rows}
+        columns = {
+            "input_schema": "TEXT NOT NULL DEFAULT '{}'",
+            "output_schema": "TEXT NOT NULL DEFAULT '{}'",
+            "preconditions": "TEXT NOT NULL DEFAULT '[]'",
+            "limitations": "TEXT NOT NULL DEFAULT '[]'",
+            "supported_operations": "TEXT NOT NULL DEFAULT '[]'",
+            "version": "TEXT NOT NULL DEFAULT '1.0'",
+            "provider": "TEXT NOT NULL DEFAULT 'system'",
+            "health_status": "TEXT NOT NULL DEFAULT 'unknown'",
+        }
+        for name, ddl in columns.items():
+            if name not in existing:
+                self.state.execute(f"ALTER TABLE capabilities ADD COLUMN {name} {ddl}")
 
     def create_capability(
         self,
@@ -320,6 +428,14 @@ class CapabilityStore:
         enabled: bool = False,
         requires_approval: bool = True,
         source: str = "system",
+        input_schema: dict[str, Any] | None = None,
+        output_schema: dict[str, Any] | None = None,
+        preconditions: list[str] | None = None,
+        limitations: list[str] | None = None,
+        supported_operations: list[str] | None = None,
+        version: str = "1.0",
+        provider: str = "system",
+        health_status: str = "unknown",
     ) -> Capability:
         if not capability_id or not isinstance(capability_id, str):
             raise AgencyError("capability_id must be non-empty")
@@ -331,15 +447,23 @@ class CapabilityStore:
             raise AgencyError(f"Invalid category: {category}")
         if risk_level not in RISK_LEVELS:
             raise AgencyError(f"Invalid risk_level: {risk_level}")
-        if source not in PROVENANCE_SOURCES:
+        if source not in CAPABILITY_SOURCES:
             raise AgencyError(f"Invalid provenance source: {source}")
+        if health_status not in CAPABILITY_HEALTH:
+            raise AgencyError(f"Invalid health_status: {health_status}")
+        if not isinstance(version, str) or not version.strip():
+            raise AgencyError("version must be non-empty")
         now = _now()
+        in_schema = _validate_parameters(input_schema)
+        out_schema = _validate_parameters(output_schema)
         self.state.execute(
             """
             INSERT INTO capabilities (
                 capability_id, name, description, category, risk_level,
-                enabled, requires_approval, source, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                enabled, requires_approval, source, created_at, updated_at,
+                input_schema, output_schema, preconditions, limitations,
+                supported_operations, version, provider, health_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 capability_id,
@@ -352,6 +476,14 @@ class CapabilityStore:
                 source,
                 now,
                 now,
+                json.dumps(in_schema),
+                json.dumps(out_schema),
+                json.dumps(list(preconditions or [])),
+                json.dumps(list(limitations or [])),
+                json.dumps(list(supported_operations or [])),
+                version.strip(),
+                provider,
+                health_status,
             ),
         )
         capability = self.get_capability(capability_id)
@@ -362,32 +494,25 @@ class CapabilityStore:
         row = self.state.fetch_one(
             """
             SELECT capability_id, name, description, category, risk_level,
-                   enabled, requires_approval, source, created_at, updated_at
+                   enabled, requires_approval, source, created_at, updated_at,
+                   input_schema, output_schema, preconditions, limitations,
+                   supported_operations, version, provider, health_status
             FROM capabilities WHERE capability_id = ?
             """,
             (capability_id,),
         )
         if row is None:
             return None
-        return Capability(
-            capability_id=row[0],
-            name=row[1],
-            description=row[2],
-            category=row[3],
-            risk_level=row[4],
-            enabled=bool(row[5]),
-            requires_approval=bool(row[6]),
-            source=row[7],
-            created_at=row[8],
-            updated_at=row[9],
-        )
+        return self._row_to_capability(row)
 
     def list_capabilities(self, *, enabled: bool | None = None) -> list[Capability]:
         if enabled is None:
             rows = self.state.fetch_all(
                 """
                 SELECT capability_id, name, description, category, risk_level,
-                       enabled, requires_approval, source, created_at, updated_at
+                       enabled, requires_approval, source, created_at, updated_at,
+                       input_schema, output_schema, preconditions, limitations,
+                       supported_operations, version, provider, health_status
                 FROM capabilities
                 ORDER BY capability_id ASC
                 """
@@ -396,42 +521,30 @@ class CapabilityStore:
             rows = self.state.fetch_all(
                 """
                 SELECT capability_id, name, description, category, risk_level,
-                       enabled, requires_approval, source, created_at, updated_at
+                       enabled, requires_approval, source, created_at, updated_at,
+                       input_schema, output_schema, preconditions, limitations,
+                       supported_operations, version, provider, health_status
                 FROM capabilities
                 WHERE enabled = ?
                 ORDER BY capability_id ASC
                 """,
                 (1 if enabled else 0,),
             )
-        return [
-            Capability(
-                capability_id=row[0],
-                name=row[1],
-                description=row[2],
-                category=row[3],
-                risk_level=row[4],
-                enabled=bool(row[5]),
-                requires_approval=bool(row[6]),
-                source=row[7],
-                created_at=row[8],
-                updated_at=row[9],
-            )
-            for row in rows
-        ]
+        return [self._row_to_capability(row) for row in rows]
 
     def update_capability(self, capability_id: str, **kwargs: Any) -> Capability:
         current = self.get_capability(capability_id)
         if current is None:
             raise AgencyError(f"Unknown capability: {capability_id}")
         data = current.to_dict()
-        # Never allow an action to lower its own risk; API may update but never
-        # silently reduce via execution path. Explicit update is allowed here.
         if "risk_level" in kwargs and kwargs["risk_level"] not in RISK_LEVELS:
             raise AgencyError(f"Invalid risk_level: {kwargs['risk_level']}")
         if "category" in kwargs and kwargs["category"] not in CAPABILITY_CATEGORIES:
             raise AgencyError(f"Invalid category: {kwargs['category']}")
-        if "source" in kwargs and kwargs["source"] not in PROVENANCE_SOURCES:
+        if "source" in kwargs and kwargs["source"] not in CAPABILITY_SOURCES:
             raise AgencyError(f"Invalid provenance source: {kwargs['source']}")
+        if "health_status" in kwargs and kwargs["health_status"] not in CAPABILITY_HEALTH:
+            raise AgencyError(f"Invalid health_status: {kwargs['health_status']}")
         for key in (
             "name",
             "description",
@@ -440,6 +553,14 @@ class CapabilityStore:
             "enabled",
             "requires_approval",
             "source",
+            "input_schema",
+            "output_schema",
+            "preconditions",
+            "limitations",
+            "supported_operations",
+            "version",
+            "provider",
+            "health_status",
         ):
             if key in kwargs:
                 data[key] = kwargs[key]
@@ -450,7 +571,9 @@ class CapabilityStore:
             """
             UPDATE capabilities SET
                 name=?, description=?, category=?, risk_level=?,
-                enabled=?, requires_approval=?, source=?, updated_at=?
+                enabled=?, requires_approval=?, source=?, updated_at=?,
+                input_schema=?, output_schema=?, preconditions=?, limitations=?,
+                supported_operations=?, version=?, provider=?, health_status=?
             WHERE capability_id=?
             """,
             (
@@ -462,6 +585,14 @@ class CapabilityStore:
                 1 if data["requires_approval"] else 0,
                 data["source"],
                 now,
+                json.dumps(data.get("input_schema") or {}),
+                json.dumps(data.get("output_schema") or {}),
+                json.dumps(list(data.get("preconditions") or [])),
+                json.dumps(list(data.get("limitations") or [])),
+                json.dumps(list(data.get("supported_operations") or [])),
+                data.get("version") or "1.0",
+                data.get("provider") or "system",
+                data.get("health_status") or "unknown",
                 capability_id,
             ),
         )
@@ -470,13 +601,119 @@ class CapabilityStore:
         return updated
 
     def set_enabled(self, capability_id: str, enabled: bool) -> Capability:
-        return self.update_capability(capability_id, enabled=enabled)
+        health = "available" if enabled else "disabled"
+        return self.update_capability(
+            capability_id, enabled=enabled, health_status=health
+        )
 
     def set_requires_approval(
         self, capability_id: str, requires_approval: bool
     ) -> Capability:
         return self.update_capability(
             capability_id, requires_approval=requires_approval
+        )
+
+    def add_requirement(
+        self,
+        capability_id: str,
+        requirement_type: str,
+        description: str,
+        *,
+        required: bool = True,
+        source: str = "system",
+        requirement_id: str | None = None,
+    ) -> CapabilityRequirement:
+        if self.get_capability(capability_id) is None:
+            raise AgencyError(f"Unknown capability: {capability_id}")
+        if requirement_type not in REQUIREMENT_TYPES:
+            raise AgencyError(f"Invalid requirement_type: {requirement_type}")
+        if not description.strip():
+            raise AgencyError("description must be non-empty")
+        if source not in CAPABILITY_SOURCES:
+            raise AgencyError(f"Invalid provenance source: {source}")
+        if requirement_id is None:
+            requirement_id = f"req-{uuid4().hex}"
+        now = _now()
+        self.state.execute(
+            """
+            INSERT INTO capability_requirements (
+                requirement_id, capability_id, requirement_type, description,
+                required, source, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                requirement_id,
+                capability_id,
+                requirement_type,
+                description.strip(),
+                1 if required else 0,
+                source,
+                now,
+            ),
+        )
+        return CapabilityRequirement(
+            requirement_id=requirement_id,
+            capability_id=capability_id,
+            requirement_type=requirement_type,
+            description=description.strip(),
+            required=required,
+            source=source,
+            created_at=now,
+        )
+
+    def list_requirements(self, capability_id: str) -> list[CapabilityRequirement]:
+        rows = self.state.fetch_all(
+            """
+            SELECT requirement_id, capability_id, requirement_type, description,
+                   required, source, created_at
+            FROM capability_requirements
+            WHERE capability_id = ?
+            ORDER BY created_at ASC, requirement_id ASC
+            """,
+            (capability_id,),
+        )
+        return [
+            CapabilityRequirement(
+                requirement_id=row[0],
+                capability_id=row[1],
+                requirement_type=row[2],
+                description=row[3],
+                required=bool(row[4]),
+                source=row[5],
+                created_at=row[6],
+            )
+            for row in rows
+        ]
+
+    def derive_health(self, capability: Capability) -> str:
+        if not capability.enabled:
+            return "disabled"
+        if capability.health_status in {"degraded", "unavailable"}:
+            return capability.health_status
+        return "available"
+
+    def _row_to_capability(self, row: tuple[Any, ...]) -> Capability:
+        return Capability(
+            capability_id=row[0],
+            name=row[1],
+            description=row[2],
+            category=row[3],
+            risk_level=row[4],
+            enabled=bool(row[5]),
+            requires_approval=bool(row[6]),
+            source=row[7],
+            created_at=row[8],
+            updated_at=row[9],
+            input_schema=json.loads(row[10] or "{}") if len(row) > 10 else {},
+            output_schema=json.loads(row[11] or "{}") if len(row) > 11 else {},
+            preconditions=tuple(json.loads(row[12] or "[]")) if len(row) > 12 else (),
+            limitations=tuple(json.loads(row[13] or "[]")) if len(row) > 13 else (),
+            supported_operations=tuple(json.loads(row[14] or "[]"))
+            if len(row) > 14
+            else (),
+            version=row[15] if len(row) > 15 and row[15] else "1.0",
+            provider=row[16] if len(row) > 16 and row[16] else "system",
+            health_status=row[17] if len(row) > 17 and row[17] else "unknown",
         )
 
 
@@ -1222,6 +1459,13 @@ class AgencyService:
                 enabled=True,
                 requires_approval=False,
                 source="system",
+                input_schema={"message": "string"},
+                output_schema={"echo": "string"},
+                supported_operations=["echo"],
+                limitations=["test-only", "no side effects"],
+                version="1.0",
+                provider="sandy",
+                health_status="available",
             )
         if self.capabilities.get_capability(TEST_FAIL_CAPABILITY_ID) is None:
             self.capabilities.create_capability(
@@ -1233,10 +1477,103 @@ class AgencyService:
                 enabled=True,
                 requires_approval=False,
                 source="system",
+                supported_operations=["fail"],
+                limitations=["test-only", "always fails"],
+                version="1.0",
+                provider="sandy",
+                health_status="available",
             )
 
     def register_executor(self, capability_id: str, executor: ActionExecutor) -> None:
         self._executors[capability_id] = executor
+
+    def list_available_capabilities(self) -> list[Capability]:
+        return self.capabilities.list_capabilities(enabled=True)
+
+    def get_capability(self, capability_id: str) -> Capability | None:
+        return self.capabilities.get_capability(capability_id)
+
+    def find_capability(
+        self,
+        *,
+        category: str | None = None,
+        name_contains: str | None = None,
+        enabled: bool | None = True,
+    ) -> list[Capability]:
+        items = self.capabilities.list_capabilities(enabled=enabled)
+        if category is not None:
+            items = [item for item in items if item.category == category]
+        if name_contains is not None:
+            needle = name_contains.lower()
+            items = [
+                item
+                for item in items
+                if needle in item.name.lower() or needle in item.capability_id.lower()
+            ]
+        return items
+
+    def inspect_capability(self, capability_id: str) -> dict[str, Any]:
+        capability = self.capabilities.get_capability(capability_id)
+        if capability is None:
+            raise AgencyError(f"Unknown capability: {capability_id}")
+        requirements = self.capabilities.list_requirements(capability_id)
+        health = self.capabilities.derive_health(capability)
+        return {
+            "capability": capability.to_dict(),
+            "health_status": health,
+            "requirements": [item.to_dict() for item in requirements],
+            "executor_registered": capability_id in self._executors,
+            "note": "Discovery only exposes registered capabilities.",
+        }
+
+    def check_capability_available(
+        self, capability_id: str
+    ) -> CapabilityValidationResult:
+        capability = self.capabilities.get_capability(capability_id)
+        if capability is None:
+            return CapabilityValidationResult(
+                available=False,
+                enabled=False,
+                requirements_met=False,
+                requires_approval=False,
+                risk_level=None,
+                missing_requirements=(),
+                reason="Capability is not registered",
+                health_status="unavailable",
+                capability_id=capability_id,
+            )
+        requirements = self.capabilities.list_requirements(capability_id)
+        # Phase 1: required requirements are informational markers unless marked
+        # as unmet via description prefix "[unmet]".
+        missing = [
+            item.description
+            for item in requirements
+            if item.required and item.description.startswith("[unmet]")
+        ]
+        health = self.capabilities.derive_health(capability)
+        enabled = capability.enabled
+        available = enabled and capability_id in self._executors and not missing
+        reason = "Capability available"
+        if not enabled:
+            reason = "Capability is disabled"
+        elif capability_id not in self._executors:
+            reason = "No executor registered for capability"
+            available = False
+            health = "unavailable"
+        elif missing:
+            reason = "Required capability requirements unmet"
+            available = False
+        return CapabilityValidationResult(
+            available=available,
+            enabled=enabled,
+            requirements_met=not missing,
+            requires_approval=self._policy_requires_approval(capability),
+            risk_level=capability.risk_level,
+            missing_requirements=tuple(missing),
+            reason=reason,
+            health_status=health,
+            capability_id=capability.capability_id,
+        )
 
     def create_intent(self, *args: Any, **kwargs: Any) -> ActionIntent:
         capability_id = kwargs.get("capability_id")

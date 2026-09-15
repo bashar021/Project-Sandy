@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from .conversation import (
     Conversation,
@@ -9,6 +10,9 @@ from .conversation import (
     ConversationStore,
 )
 from .model import ModelInterface, ModelMessage
+
+if TYPE_CHECKING:
+    from .personality import InteractionContext, PersonalityService
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,7 @@ class ConversationTurnResult:
     user_message: ConversationMessage
     assistant_message: ConversationMessage
     response: str
+    interaction_context: Any | None = None
 
 
 class ConversationService:
@@ -29,10 +34,12 @@ class ConversationService:
         store: ConversationStore,
         model: ModelInterface,
         context_window: int = 20,
+        personality_service: PersonalityService | None = None,
     ) -> None:
         self.store = store
         self.model = model
         self.context_window = context_window
+        self.personality_service = personality_service
 
     def create_conversation(
         self,
@@ -56,6 +63,14 @@ class ConversationService:
     ) -> list[ConversationMessage]:
         window = self.context_window if limit is None else limit
         return self.store.get_recent_messages(conversation_id, limit=window)
+
+    def build_interaction_context(
+        self,
+        conversation_id: str,
+    ) -> InteractionContext | None:
+        if self.personality_service is None:
+            return None
+        return self.personality_service.build_interaction_context(conversation_id)
 
     def send_message(
         self,
@@ -88,9 +103,13 @@ class ConversationService:
             ModelMessage(role=message.role, content=message.content)
             for message in recent
         ]
+        interaction_context = self.build_interaction_context(conversation_id)
 
         try:
-            response = self.model.generate(model_messages)
+            response = self.model.generate(
+                model_messages,
+                interaction_context=interaction_context,
+            )
         except Exception:
             # User message remains; no fake assistant reply is written.
             raise
@@ -109,4 +128,5 @@ class ConversationService:
             user_message=user_message,
             assistant_message=assistant_message,
             response=response,
+            interaction_context=interaction_context,
         )

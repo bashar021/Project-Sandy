@@ -96,6 +96,14 @@ def test_identity_memory_knowledge_conversation_and_context_coexist(kernel):
     )
     assert kernel.goals is not None
 
+    plan = kernel.planning.create_plan_from_goal(
+        goal.goal_id, plan_id="plan-regression"
+    )
+    kernel.planning.plans.update_plan(plan.plan_id, status="active")
+    kernel.planning.plans.add_step(plan.plan_id, "Regression step")
+    assert kernel.planning is not None
+    assert kernel.plan_store.get_plan("plan-regression") is not None
+
 
 def test_state_persistence_across_reload(data_dir: Path):
     state = SandyState(data_dir / "sandy.db")
@@ -161,6 +169,10 @@ assert kernel.context is not None
 assert kernel.reasoning is not None
 assert kernel.reasoning_store is not None
 assert kernel.goals is not None
+assert kernel.planning is not None
+assert kernel.plan_store is not None
+assert kernel.decision_store is not None
+assert kernel.prediction_store is not None
 """
     result = subprocess.run(
         [sys.executable, "-c", code],

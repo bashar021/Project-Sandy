@@ -7,6 +7,8 @@ from .identity import SandyIdentity, load_or_create_identity
 from .knowledge import KnowledgeStore
 from .memory import MemoryStore
 from .model import MockModel, ModelInterface
+from .personality import PersonalityService
+from .planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from .reasoning import ReasoningEngine, ReasoningStore
 from .state import SandyState
 from .world import WorldStore
@@ -27,6 +29,8 @@ class SandyKernel:
         reasoning: ReasoningEngine,
         reasoning_store: ReasoningStore,
         goals: GoalsService,
+        planning: PlanningService,
+        personality: PersonalityService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -38,6 +42,16 @@ class SandyKernel:
         self.reasoning = reasoning
         self.reasoning_store = reasoning_store
         self.goals = goals
+        self.planning = planning
+        self.plan_store = planning.plans
+        self.decision_store = planning.decisions
+        self.prediction_store = planning.predictions
+        self.personality = personality
+        self.personality_store = personality.personality_store
+        self.interaction_preferences = personality
+        self.relationship = personality
+        self.relationship_store = personality.relationship_store
+        self.presence = personality
 
     def start(self) -> None:
         self.state.initialize()
@@ -45,6 +59,8 @@ class SandyKernel:
         self.knowledge.initialize()
         self.conversation.store.initialize()
         self.goals.initialize()
+        self.planning.initialize()
+        self.personality.initialize()
         self.context.initialize()
         self.reasoning_store.initialize()
 
@@ -68,7 +84,7 @@ def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel including goals/values/motivation."""
+    """Build a fully wired Sandy kernel including personality/presence/relationship."""
     if config is None:
         config = get_config()
 
@@ -87,6 +103,9 @@ def create_kernel(
     conversation_store = ConversationStore(state)
     conversation_store.initialize()
 
+    personality = PersonalityService(state)
+    personality.initialize()
+
     if model is None:
         model = MockModel()
 
@@ -94,6 +113,7 @@ def create_kernel(
         store=conversation_store,
         model=model,
         context_window=config.conversation_context_window,
+        personality_service=personality,
     )
 
     goals = GoalsService(
@@ -105,16 +125,6 @@ def create_kernel(
     )
     goals.initialize()
 
-    world = WorldStore(state)
-    context = ContextService(
-        world=world,
-        identity=identity,
-        conversation=conversation,
-        recent_events_limit=config.recent_events_limit,
-        goals_service=goals,
-    )
-    context.initialize()
-
     reasoning_store = ReasoningStore(state)
     reasoning_store.initialize()
     reasoning = ReasoningEngine(
@@ -124,6 +134,30 @@ def create_kernel(
         needs_info_confidence=config.reasoning_needs_info_confidence,
         conflicted_confidence=config.reasoning_conflicted_confidence,
     )
+
+    planning = PlanningService(
+        plans=PlanStore(state),
+        decisions=DecisionStore(state),
+        predictions=PredictionStore(state),
+        goals_service=goals,
+        reasoning_engine=reasoning,
+        max_context_plans=config.max_context_plans,
+        max_open_decisions=config.max_open_decisions,
+        max_active_predictions=config.max_active_predictions,
+    )
+    planning.initialize()
+
+    world = WorldStore(state)
+    context = ContextService(
+        world=world,
+        identity=identity,
+        conversation=conversation,
+        recent_events_limit=config.recent_events_limit,
+        goals_service=goals,
+        planning_service=planning,
+        personality_service=personality,
+    )
+    context.initialize()
 
     return SandyKernel(
         config=config,
@@ -136,6 +170,8 @@ def create_kernel(
         reasoning=reasoning,
         reasoning_store=reasoning_store,
         goals=goals,
+        planning=planning,
+        personality=personality,
     )
 
 

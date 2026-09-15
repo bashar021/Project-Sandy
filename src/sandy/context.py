@@ -16,6 +16,8 @@ from .world import (
 
 if TYPE_CHECKING:
     from .goals import Goal, GoalsService, Motivation, Value
+    from .personality import PersonalityService
+    from .planning import PlanningService
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,17 @@ class ContextSnapshot:
     important_values: list[Any] = field(default_factory=list)
     relevant_motivations: list[Any] = field(default_factory=list)
     goal_conflicts: list[str] = field(default_factory=list)
+    # Planning / Decision / Prediction slice (additive).
+    active_plans: list[Any] = field(default_factory=list)
+    active_plan_steps: list[Any] = field(default_factory=list)
+    open_decisions: list[Any] = field(default_factory=list)
+    active_predictions: list[Any] = field(default_factory=list)
+    planning_blockers: list[str] = field(default_factory=list)
+    # Personality / Presence / Relationship slice (additive).
+    personality_profile: Any | None = None
+    interaction_preferences: Any | None = None
+    relationship_profile: Any | None = None
+    presence_state: Any | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -110,6 +123,35 @@ class ContextSnapshot:
             "important_values": model_dicts(self.important_values),
             "relevant_motivations": model_dicts(self.relevant_motivations),
             "goal_conflicts": list(self.goal_conflicts),
+            "active_plans": model_dicts(self.active_plans),
+            "active_plan_steps": model_dicts(self.active_plan_steps),
+            "open_decisions": model_dicts(self.open_decisions),
+            "active_predictions": model_dicts(self.active_predictions),
+            "planning_blockers": list(self.planning_blockers),
+            "personality_profile": (
+                self.personality_profile.to_dict()
+                if self.personality_profile is not None
+                and hasattr(self.personality_profile, "to_dict")
+                else self.personality_profile
+            ),
+            "interaction_preferences": (
+                self.interaction_preferences.to_dict()
+                if self.interaction_preferences is not None
+                and hasattr(self.interaction_preferences, "to_dict")
+                else self.interaction_preferences
+            ),
+            "relationship_profile": (
+                self.relationship_profile.to_dict()
+                if self.relationship_profile is not None
+                and hasattr(self.relationship_profile, "to_dict")
+                else self.relationship_profile
+            ),
+            "presence_state": (
+                self.presence_state.to_dict()
+                if self.presence_state is not None
+                and hasattr(self.presence_state, "to_dict")
+                else self.presence_state
+            ),
         }
 
 
@@ -136,12 +178,16 @@ class ContextService:
         conversation: ConversationService | None = None,
         recent_events_limit: int = 5,
         goals_service: GoalsService | None = None,
+        planning_service: PlanningService | None = None,
+        personality_service: PersonalityService | None = None,
     ) -> None:
         self.world = world
         self.identity = identity
         self.conversation = conversation
         self.recent_events_limit = recent_events_limit
         self.goals_service = goals_service
+        self.planning_service = planning_service
+        self.personality_service = personality_service
 
     def initialize(self) -> None:
         self.world.initialize()
@@ -500,6 +546,34 @@ class ContextService:
             )
             goal_conflicts = self.goals_service.detect_conflicts()
 
+        active_plans: list[Any] = []
+        active_plan_steps: list[Any] = []
+        open_decisions: list[Any] = []
+        active_predictions: list[Any] = []
+        planning_blockers: list[str] = []
+        if self.planning_service is not None:
+            slice_data = self.planning_service.context_slice(
+                relevant_goal_ids={goal.goal_id for goal in user_goals}
+            )
+            active_plans = slice_data["active_plans"]
+            active_plan_steps = slice_data["active_plan_steps"]
+            open_decisions = slice_data["open_decisions"]
+            active_predictions = slice_data["active_predictions"]
+            planning_blockers = slice_data["planning_blockers"]
+
+        personality_profile = None
+        interaction_preferences = None
+        relationship_profile = None
+        presence_state = None
+        if self.personality_service is not None:
+            personality_profile = self.personality_service.get_personality()
+            interaction_preferences = (
+                self.personality_service.get_interaction_preferences()
+            )
+            relationship_profile = self.personality_service.get_relationship()
+            if conversation_id is not None:
+                presence_state = self.personality_service.get_presence(conversation_id)
+
         return ContextSnapshot(
             identity={
                 "name": self.identity.name,
@@ -525,4 +599,13 @@ class ContextService:
             important_values=important_values,
             relevant_motivations=relevant_motivations,
             goal_conflicts=goal_conflicts,
+            active_plans=active_plans,
+            active_plan_steps=active_plan_steps,
+            open_decisions=open_decisions,
+            active_predictions=active_predictions,
+            planning_blockers=planning_blockers,
+            personality_profile=personality_profile,
+            interaction_preferences=interaction_preferences,
+            relationship_profile=relationship_profile,
+            presence_state=presence_state,
         )

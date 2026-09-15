@@ -25,6 +25,11 @@ class SandyConfig:
     important_value_threshold: int = 70
     high_priority_goal_threshold: int = 70
 
+    # Planning / Decision / Prediction context slice limits.
+    max_context_plans: int = 5
+    max_open_decisions: int = 5
+    max_active_predictions: int = 5
+
 
 
 def get_config() -> SandyConfig:

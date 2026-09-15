@@ -12,6 +12,8 @@ from src.sandy.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.identity import load_or_create_identity
 from src.sandy.kernel import SandyKernel, create_kernel
 from src.sandy.model import MockModel
+from src.sandy.personality import PersonalityService
+from src.sandy.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from src.sandy.reasoning import ReasoningEngine, ReasoningStore
 from src.sandy.state import SandyState
 from src.sandy.world import WorldStore
@@ -48,11 +50,22 @@ def conversation_store(state: SandyState) -> ConversationStore:
 
 
 @pytest.fixture
-def conversation_service(conversation_store: ConversationStore) -> ConversationService:
+def personality_service(state: SandyState) -> PersonalityService:
+    service = PersonalityService(state)
+    service.initialize()
+    return service
+
+
+@pytest.fixture
+def conversation_service(
+    conversation_store: ConversationStore,
+    personality_service: PersonalityService,
+) -> ConversationService:
     return ConversationService(
         store=conversation_store,
         model=MockModel(),
         context_window=3,
+        personality_service=personality_service,
     )
 
 
@@ -77,12 +90,35 @@ def goals_service(state: SandyState, config: SandyConfig) -> GoalsService:
 
 
 @pytest.fixture
+def planning_service(
+    state: SandyState,
+    config: SandyConfig,
+    goals_service: GoalsService,
+    reasoning_engine: ReasoningEngine,
+) -> PlanningService:
+    service = PlanningService(
+        plans=PlanStore(state),
+        decisions=DecisionStore(state),
+        predictions=PredictionStore(state),
+        goals_service=goals_service,
+        reasoning_engine=reasoning_engine,
+        max_context_plans=config.max_context_plans,
+        max_open_decisions=config.max_open_decisions,
+        max_active_predictions=config.max_active_predictions,
+    )
+    service.initialize()
+    return service
+
+
+@pytest.fixture
 def context_service(
     world_store: WorldStore,
     state: SandyState,
     conversation_service: ConversationService,
     config: SandyConfig,
     goals_service: GoalsService,
+    planning_service: PlanningService,
+    personality_service: PersonalityService,
 ) -> ContextService:
     identity = load_or_create_identity(state)
     service = ContextService(
@@ -91,6 +127,8 @@ def context_service(
         conversation=conversation_service,
         recent_events_limit=config.recent_events_limit,
         goals_service=goals_service,
+        planning_service=planning_service,
+        personality_service=personality_service,
     )
     service.initialize()
     return service

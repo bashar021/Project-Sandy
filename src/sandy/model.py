@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from .personality import InteractionContext
 
 
 @dataclass(frozen=True)
@@ -15,14 +18,26 @@ class ModelMessage:
 class ModelInterface(Protocol):
     """Replaceable model abstraction used by ConversationService."""
 
-    def generate(self, messages: list[ModelMessage]) -> str:
+    def generate(
+        self,
+        messages: list[ModelMessage],
+        interaction_context: InteractionContext | None = None,
+    ) -> str:
         """Generate an assistant reply from short-term context messages."""
 
 
 class MockModel:
     """Deterministic model for tests and offline development."""
 
-    def generate(self, messages: list[ModelMessage]) -> str:
+    def __init__(self) -> None:
+        self.last_interaction_context: InteractionContext | None = None
+
+    def generate(
+        self,
+        messages: list[ModelMessage],
+        interaction_context: InteractionContext | None = None,
+    ) -> str:
+        self.last_interaction_context = interaction_context
         if not messages:
             return "Mock response: (empty context)"
 
@@ -35,6 +50,12 @@ class FailingModel:
 
     def __init__(self, message: str = "model failure") -> None:
         self.message = message
+        self.last_interaction_context = None
 
-    def generate(self, messages: list[ModelMessage]) -> str:
+    def generate(
+        self,
+        messages: list[ModelMessage],
+        interaction_context: InteractionContext | None = None,
+    ) -> str:
+        self.last_interaction_context = interaction_context
         raise RuntimeError(self.message)

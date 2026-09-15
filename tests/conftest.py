@@ -168,9 +168,14 @@ def learning_service(
 ) -> LearningService:
     memory = MemoryStore(state)
     memory.initialize()
+    from src.sandy.knowledge import KnowledgeStore
+
+    knowledge = KnowledgeStore(state)
+    knowledge.initialize()
     service = LearningService(
         state,
         memory=memory,
+        knowledge=knowledge,
         learning_enabled=config.learning_enabled,
         recent_experience_limit=config.recent_experience_limit,
         recent_learning_signal_limit=config.recent_learning_signal_limit,
@@ -178,6 +183,22 @@ def learning_service(
     )
     service.initialize()
     return service
+
+
+@pytest.fixture
+def memory_store(state: SandyState) -> MemoryStore:
+    store = MemoryStore(state)
+    store.initialize()
+    return store
+
+
+@pytest.fixture
+def knowledge_store(state: SandyState):
+    from src.sandy.knowledge import KnowledgeStore
+
+    store = KnowledgeStore(state)
+    store.initialize()
+    return store
 
 
 @pytest.fixture
@@ -231,6 +252,7 @@ def context_service(
     learning_service: LearningService,
     interface_service: InterfaceService,
     perception_service: PerceptionService,
+    memory_store: MemoryStore,
 ) -> ContextService:
     identity = load_or_create_identity(state)
     service = ContextService(
@@ -246,6 +268,7 @@ def context_service(
         learning_service=learning_service,
         interface_service=interface_service,
         perception_service=perception_service,
+        memory_store=memory_store,
     )
     service.initialize()
     return service

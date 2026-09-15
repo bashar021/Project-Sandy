@@ -6,7 +6,14 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from .memory import MemoryStore
+from .knowledge import Knowledge, KnowledgeStore
+from .memory import (
+    MEMORY_SOURCE_LEARNING,
+    MEMORY_SOURCE_USER_CORRECTION,
+    MEMORY_STATUS_SUPERSEDED,
+    Memory,
+    MemoryStore,
+)
 from .state import SandyState
 
 
@@ -54,6 +61,30 @@ LEARNING_SOURCES = frozenset(
     }
 )
 APPLY_TARGETS = frozenset({"memory", "knowledge", "interaction_preference", "capability_metadata"})
+
+
+@dataclass
+class CorrectionResult:
+    """Result of an explicit correction applied through the learning lifecycle."""
+
+    experience: Experience
+    signal: LearningSignal
+    memory: Memory
+    previous_content: str
+    knowledge: Knowledge | None = None
+    archive_memory: Memory | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "experience": self.experience.to_dict(),
+            "signal": self.signal.to_dict(),
+            "memory": self.memory.to_dict(),
+            "previous_content": self.previous_content,
+            "knowledge": asdict(self.knowledge) if self.knowledge is not None else None,
+            "archive_memory": (
+                self.archive_memory.to_dict() if self.archive_memory is not None else None
+            ),
+        }
 
 
 class LearningError(ValueError):
@@ -508,6 +539,7 @@ class LearningService:
         state: SandyState,
         *,
         memory: MemoryStore | None = None,
+        knowledge: KnowledgeStore | None = None,
         learning_enabled: bool = True,
         recent_experience_limit: int = 5,
         recent_learning_signal_limit: int = 5,
@@ -515,6 +547,7 @@ class LearningService:
     ) -> None:
         self.state = state
         self.memory = memory
+        self.knowledge = knowledge
         self.experiences = ExperienceStore(state)
         self.signals = LearningSignalStore(state)
         self.learning_enabled = learning_enabled
@@ -629,16 +662,35 @@ class LearningService:
                 )
                 raise LearningError(decision.reason)
 
-        if apply_target in {"knowledge", "interaction_preference", "capability_metadata"}:
-            # Phase 1: only memory apply is implemented through existing APIs.
+        if apply_target in {"interaction_preference", "capability_metadata"}:
+            # Phase 1: preference/capability metadata apply remains deferred.
             raise LearningError(
                 f"Phase 1 apply target not implemented: {apply_target}"
+            )
+        if apply_target == "knowledge":
+            if self.knowledge is None:
+                raise LearningError("Knowledge store is required to apply to knowledge")
+            # Non-correction knowledge apply: store as explicit knowledge note.
+            from .knowledge import create_knowledge
+
+            item = create_knowledge(
+                knowledge_id=f"knowledge-learning-{uuid4().hex[:12]}",
+                knowledge_type="learning",
+                subject="learning_signal",
+                content=f"[learning:{signal.signal_type}] {signal.content}",
+            )
+            self.knowledge.remember(item)
+            return self.signals.update_status(
+                learning_signal_id,
+                "applied",
+                applied_reference=item.knowledge_id,
             )
         if self.memory is None:
             raise LearningError("Memory store is required to apply to memory")
         memory = self.memory.remember(
             memory_type="learning",
             content=f"[learning:{signal.signal_type}] {signal.content}",
+            source=MEMORY_SOURCE_LEARNING,
         )
         return self.signals.update_status(
             learning_signal_id,
@@ -702,6 +754,105 @@ class LearningService:
             apply_target="memory",
         )
         return experience, signal
+
+    def apply_correction(
+        self,
+        corrected_content: str,
+        *,
+        memory_id: str,
+        knowledge_id: str | None = None,
+        principal_id: str | None = None,
+        source: str = "user",
+    ) -> CorrectionResult:
+        """
+        Explicit correction workflow:
+
+        user correction → learning signal → review → accept → durable update.
+
+        Ordinary conversation does not call this. Only an explicit correction
+        (correction=True / this API) mutates durable Memory / Knowledge.
+        """
+        if not isinstance(corrected_content, str) or not corrected_content.strip():
+            raise LearningError("corrected_content must be non-empty")
+        if self.memory is None:
+            raise LearningError("Memory store is required to apply corrections")
+
+        existing = self.memory.recall(memory_id)
+        if existing is None:
+            raise LearningError(f"Unknown memory: {memory_id}")
+
+        knowledge_item = None
+        if knowledge_id is not None:
+            if self.knowledge is None:
+                raise LearningError(
+                    "Knowledge store is required to correct related knowledge"
+                )
+            knowledge_item = self.knowledge.recall(knowledge_id)
+            if knowledge_item is None:
+                raise LearningError(f"Unknown knowledge: {knowledge_id}")
+
+        description = (
+            f"Explicit user correction for memory {memory_id}: "
+            f"{corrected_content.strip()}"
+        )
+        experience, signal = self.record_correction(description, source=source)
+        self.review_signal(signal.learning_signal_id)
+        self.accept_signal(signal.learning_signal_id)
+
+        actor = principal_id or "user-primary"
+        if self.security_service is not None:
+            decision = self.security_service.authorize(
+                actor, "apply_learning", "learning_signal"
+            )
+            if not decision.allowed:
+                self.security_service.record_event(
+                    "learning_application_denied",
+                    reason=decision.reason,
+                    principal_id=actor,
+                    resource="learning_signal",
+                    operation="apply_learning",
+                    decision="denied",
+                )
+                raise LearningError(decision.reason)
+
+        previous_content = existing.content
+        archive = self.memory.remember(
+            memory_type=existing.memory_type,
+            content=previous_content,
+            source=existing.source,
+            status=MEMORY_STATUS_SUPERSEDED,
+            superseded_by=existing.memory_id,
+            related_knowledge_id=existing.related_knowledge_id,
+        )
+        updated_ok = self.memory.update(
+            memory_id,
+            corrected_content.strip(),
+            source=MEMORY_SOURCE_USER_CORRECTION,
+            related_knowledge_id=knowledge_id or existing.related_knowledge_id,
+        )
+        if not updated_ok:
+            raise LearningError(f"Failed to update memory: {memory_id}")
+
+        updated_knowledge = None
+        if knowledge_id is not None and self.knowledge is not None:
+            self.knowledge.update(knowledge_id, corrected_content.strip())
+            updated_knowledge = self.knowledge.recall(knowledge_id)
+
+        applied = self.signals.update_status(
+            signal.learning_signal_id,
+            "applied",
+            applied_reference=memory_id,
+        )
+        refreshed = self.memory.recall(memory_id)
+        assert refreshed is not None
+        return CorrectionResult(
+            experience=experience,
+            signal=applied,
+            memory=refreshed,
+            previous_content=previous_content,
+            knowledge=updated_knowledge,
+            archive_memory=archive,
+        )
 
     def record_prediction_feedback(
         self,

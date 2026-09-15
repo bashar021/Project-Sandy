@@ -16,7 +16,7 @@ from .config import SandyConfig
 from .state import SandyState
 
 
-REQUIRED_SCHEMA_VERSION = 1
+REQUIRED_SCHEMA_VERSION = 2
 SANDY_SOFTWARE_VERSION = "0.1.0"
 LOCAL_NODE_ID = "node-local"
 LOCAL_NODE_TYPE = "local-machine"
@@ -483,6 +483,7 @@ class PersistenceService:
     def _migrations(self) -> list[tuple[int, str, Any]]:
         return [
             (1, "infrastructure_foundation", self._migration_001_infrastructure),
+            (2, "memory_relevance_and_correction", self._migration_002_memory_correction),
         ]
 
     def _ensure_infrastructure_schema(self) -> None:
@@ -554,6 +555,39 @@ class PersistenceService:
             )
             """
         )
+
+    def _migration_002_memory_correction(self, tx: Any) -> None:
+        """Additive memory provenance/status columns for relevance + corrections."""
+        rows = tx.fetch_all("PRAGMA table_info(memories)")
+        # memories table may not exist yet on bare infrastructure DBs.
+        if not rows:
+            tx.execute(
+                """
+                CREATE TABLE IF NOT EXISTS memories (
+                    memory_id TEXT PRIMARY KEY,
+                    memory_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    source TEXT NOT NULL DEFAULT 'system',
+                    updated_at TEXT,
+                    superseded_by TEXT,
+                    related_knowledge_id TEXT
+                )
+                """
+            )
+            return
+        existing = {row[1] for row in rows}
+        additions = [
+            ("status", "TEXT NOT NULL DEFAULT 'active'"),
+            ("source", "TEXT NOT NULL DEFAULT 'system'"),
+            ("updated_at", "TEXT"),
+            ("superseded_by", "TEXT"),
+            ("related_knowledge_id", "TEXT"),
+        ]
+        for name, decl in additions:
+            if name not in existing:
+                tx.execute(f"ALTER TABLE memories ADD COLUMN {name} {decl}")
 
     # ------------------------------------------------------------------
     # Integrity / health

@@ -253,6 +253,7 @@ def create_kernel(
     learning = LearningService(
         state,
         memory=memory,
+        knowledge=knowledge,
         learning_enabled=config.learning_enabled,
         recent_experience_limit=config.recent_experience_limit,
         recent_learning_signal_limit=config.recent_learning_signal_limit,
@@ -294,6 +295,7 @@ def create_kernel(
         interface_service=interfaces,
         perception_service=perception,
         persistence_service=persistence,
+        memory_store=memory,
     )
     context.initialize()
 

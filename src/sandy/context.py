@@ -96,6 +96,9 @@ class ContextSnapshot:
     runtime_status: str | None = None
     persistence_status: str | None = None
     recovery_status: str | None = None
+    # Memory relevance slice (additive; Phase 1 closure).
+    relevant_memories: list[Any] = field(default_factory=list)
+    memory_query: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -209,6 +212,8 @@ class ContextSnapshot:
             "runtime_status": self.runtime_status,
             "persistence_status": self.persistence_status,
             "recovery_status": self.recovery_status,
+            "relevant_memories": model_dicts(self.relevant_memories),
+            "memory_query": self.memory_query,
         }
 
 
@@ -243,6 +248,8 @@ class ContextService:
         interface_service: InterfaceService | None = None,
         perception_service: PerceptionService | None = None,
         persistence_service: Any | None = None,
+        memory_store: Any | None = None,
+        relevant_memory_limit: int = 5,
     ) -> None:
         self.world = world
         self.identity = identity
@@ -257,6 +264,8 @@ class ContextService:
         self.interface_service = interface_service
         self.perception_service = perception_service
         self.persistence_service = persistence_service
+        self.memory_store = memory_store
+        self.relevant_memory_limit = max(1, relevant_memory_limit)
 
     def initialize(self) -> None:
         self.world.initialize()
@@ -531,12 +540,16 @@ class ContextService:
         self,
         conversation_id: str | None = None,
         session_id: str | None = None,
+        *,
+        memory_query: str | None = None,
     ) -> ContextSnapshot:
         """
         Assemble a deterministic context snapshot.
 
         Conversation fields are isolated to the requested conversation_id.
         World entities are global shared state unless filtered by retrieval APIs.
+        When memory_query is provided, relevant durable memories are ranked
+        and included without requiring memory IDs.
         """
         current_conversation: Conversation | None = None
         recent_conversation: list[ConversationMessage] = []
@@ -702,6 +715,14 @@ class ContextService:
             persistence_status = infra.get("persistence_status")
             recovery_status = infra.get("recovery_status")
 
+        relevant_memories: list[Any] = []
+        if memory_query and self.memory_store is not None:
+            matches = self.memory_store.search_relevant(
+                memory_query,
+                limit=self.relevant_memory_limit,
+            )
+            relevant_memories = [match.memory for match in matches]
+
         return ContextSnapshot(
             identity={
                 "name": self.identity.name,
@@ -753,4 +774,6 @@ class ContextService:
             runtime_status=runtime_status,
             persistence_status=persistence_status,
             recovery_status=recovery_status,
+            relevant_memories=relevant_memories,
+            memory_query=memory_query,
         )

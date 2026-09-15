@@ -18,7 +18,9 @@ if TYPE_CHECKING:
     from .agency import AgencyService
     from .agents import AgentService
     from .goals import Goal, GoalsService, Motivation, Value
+    from .interface import InterfaceService
     from .learning import LearningService
+    from .perception import PerceptionService
     from .personality import PersonalityService
     from .planning import PlanningService
 
@@ -84,6 +86,11 @@ class ContextSnapshot:
     recent_experiences: list[Any] = field(default_factory=list)
     pending_learning_signals: list[Any] = field(default_factory=list)
     recent_learning_signals: list[Any] = field(default_factory=list)
+    # Perception / Interface slice (additive).
+    interface: Any | None = None
+    interaction_session: Any | None = None
+    perception_input: Any | None = None
+    interaction_metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -175,6 +182,24 @@ class ContextSnapshot:
             "recent_experiences": model_dicts(self.recent_experiences),
             "pending_learning_signals": model_dicts(self.pending_learning_signals),
             "recent_learning_signals": model_dicts(self.recent_learning_signals),
+            "interface": (
+                self.interface.to_dict()
+                if self.interface is not None and hasattr(self.interface, "to_dict")
+                else self.interface
+            ),
+            "interaction_session": (
+                self.interaction_session.to_dict()
+                if self.interaction_session is not None
+                and hasattr(self.interaction_session, "to_dict")
+                else self.interaction_session
+            ),
+            "perception_input": (
+                self.perception_input.to_dict()
+                if self.perception_input is not None
+                and hasattr(self.perception_input, "to_dict")
+                else self.perception_input
+            ),
+            "interaction_metadata": dict(self.interaction_metadata),
         }
 
 
@@ -206,6 +231,8 @@ class ContextService:
         agency_service: AgencyService | None = None,
         agent_service: AgentService | None = None,
         learning_service: LearningService | None = None,
+        interface_service: InterfaceService | None = None,
+        perception_service: PerceptionService | None = None,
     ) -> None:
         self.world = world
         self.identity = identity
@@ -217,6 +244,8 @@ class ContextService:
         self.agency_service = agency_service
         self.agent_service = agent_service
         self.learning_service = learning_service
+        self.interface_service = interface_service
+        self.perception_service = perception_service
 
     def initialize(self) -> None:
         self.world.initialize()
@@ -490,6 +519,7 @@ class ContextService:
     def build_context_snapshot(
         self,
         conversation_id: str | None = None,
+        session_id: str | None = None,
     ) -> ContextSnapshot:
         """
         Assemble a deterministic context snapshot.
@@ -630,6 +660,26 @@ class ContextService:
             pending_learning_signals = learning_slice["pending_learning_signals"]
             recent_learning_signals = learning_slice["recent_learning_signals"]
 
+        interface = None
+        interaction_session = None
+        perception_input = None
+        interaction_metadata: dict[str, Any] = {}
+        if self.interface_service is not None:
+            interface_slice = self.interface_service.context_slice(session_id=session_id)
+            interface = interface_slice["interface"]
+            interaction_session = interface_slice["interaction_session"]
+            if interaction_session is not None:
+                interaction_metadata = {
+                    "session_id": interaction_session.session_id,
+                    "interface_id": interaction_session.interface_id,
+                    "session_status": interaction_session.status,
+                }
+        if self.perception_service is not None and session_id is not None:
+            perception_slice = self.perception_service.context_slice(
+                session_id=session_id
+            )
+            perception_input = perception_slice["perception_input"]
+
         return ContextSnapshot(
             identity={
                 "name": self.identity.name,
@@ -673,4 +723,8 @@ class ContextService:
             recent_experiences=recent_experiences,
             pending_learning_signals=pending_learning_signals,
             recent_learning_signals=recent_learning_signals,
+            interface=interface,
+            interaction_session=interaction_session,
+            perception_input=perception_input,
+            interaction_metadata=interaction_metadata,
         )

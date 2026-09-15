@@ -12,10 +12,12 @@ from src.sandy.conversation import ConversationStore
 from src.sandy.conversation_service import ConversationService
 from src.sandy.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.identity import load_or_create_identity
+from src.sandy.interface import InteractionService, InterfaceService
 from src.sandy.kernel import SandyKernel, create_kernel
 from src.sandy.learning import LearningService
 from src.sandy.memory import MemoryStore
 from src.sandy.model import MockModel
+from src.sandy.perception import PerceptionService
 from src.sandy.personality import PersonalityService
 from src.sandy.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from src.sandy.reasoning import ReasoningEngine, ReasoningStore
@@ -162,6 +164,41 @@ def learning_service(state: SandyState, config: SandyConfig) -> LearningService:
 
 
 @pytest.fixture
+def perception_service(state: SandyState, config: SandyConfig) -> PerceptionService:
+    service = PerceptionService(state, event_limit=config.interaction_event_limit)
+    service.initialize()
+    return service
+
+
+@pytest.fixture
+def interface_service(
+    state: SandyState,
+    config: SandyConfig,
+    perception_service: PerceptionService,
+) -> InterfaceService:
+    service = InterfaceService(
+        state,
+        perception_service,
+        default_interface_id=config.default_interface_id,
+    )
+    service.initialize()
+    return service
+
+
+@pytest.fixture
+def interaction_service(
+    interface_service: InterfaceService,
+    perception_service: PerceptionService,
+    conversation_service: ConversationService,
+) -> InteractionService:
+    return InteractionService(
+        interfaces=interface_service,
+        perception=perception_service,
+        conversation=conversation_service,
+    )
+
+
+@pytest.fixture
 def context_service(
     world_store: WorldStore,
     state: SandyState,
@@ -173,6 +210,8 @@ def context_service(
     agency_service: AgencyService,
     agent_service: AgentService,
     learning_service: LearningService,
+    interface_service: InterfaceService,
+    perception_service: PerceptionService,
 ) -> ContextService:
     identity = load_or_create_identity(state)
     service = ContextService(
@@ -186,6 +225,8 @@ def context_service(
         agency_service=agency_service,
         agent_service=agent_service,
         learning_service=learning_service,
+        interface_service=interface_service,
+        perception_service=perception_service,
     )
     service.initialize()
     return service

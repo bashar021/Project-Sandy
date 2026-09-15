@@ -6,10 +6,12 @@ from .conversation import ConversationStore
 from .conversation_service import ConversationService
 from .goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from .identity import SandyIdentity, load_or_create_identity
+from .interface import InteractionService, InterfaceService
 from .knowledge import KnowledgeStore
 from .learning import LearningService
 from .memory import MemoryStore
 from .model import MockModel, ModelInterface
+from .perception import PerceptionService
 from .personality import PersonalityService
 from .planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from .reasoning import ReasoningEngine, ReasoningStore
@@ -37,6 +39,9 @@ class SandyKernel:
         agency: AgencyService,
         agents: AgentService,
         learning: LearningService,
+        perception: PerceptionService,
+        interfaces: InterfaceService,
+        interaction: InteractionService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -66,6 +71,13 @@ class SandyKernel:
         self.learning = learning
         self.experience_store = learning.experiences
         self.learning_store = learning.signals
+        self.perception = perception
+        self.perception_service = perception
+        self.interfaces = interfaces
+        self.interface_service = interfaces
+        self.session_service = interfaces
+        self.interaction = interaction
+        self.interaction_service = interaction
 
     def start(self) -> None:
         self.state.initialize()
@@ -78,6 +90,8 @@ class SandyKernel:
         self.agency.initialize()
         self.agents.initialize()
         self.learning.initialize()
+        self.perception.initialize()
+        self.interfaces.initialize()
         self.context.initialize()
         self.reasoning_store.initialize()
 
@@ -101,7 +115,7 @@ def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel including agents and learning."""
+    """Build a fully wired Sandy kernel including text-first interface/perception."""
     if config is None:
         config = get_config()
 
@@ -193,6 +207,24 @@ def create_kernel(
     )
     learning.initialize()
 
+    perception = PerceptionService(
+        state, event_limit=config.interaction_event_limit
+    )
+    perception.initialize()
+
+    interfaces = InterfaceService(
+        state,
+        perception,
+        default_interface_id=config.default_interface_id,
+    )
+    interfaces.initialize()
+
+    interaction = InteractionService(
+        interfaces=interfaces,
+        perception=perception,
+        conversation=conversation,
+    )
+
     world = WorldStore(state)
     context = ContextService(
         world=world,
@@ -205,6 +237,8 @@ def create_kernel(
         agency_service=agency,
         agent_service=agents,
         learning_service=learning,
+        interface_service=interfaces,
+        perception_service=perception,
     )
     context.initialize()
 
@@ -224,6 +258,9 @@ def create_kernel(
         agency=agency,
         agents=agents,
         learning=learning,
+        perception=perception,
+        interfaces=interfaces,
+        interaction=interaction,
     )
 
 

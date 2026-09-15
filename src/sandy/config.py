@@ -46,6 +46,10 @@ class SandyConfig:
     agent_execution_enabled: bool = True
     learning_enabled: bool = True
 
+    # Perception / Interface — Text-First.
+    default_interface_id: str = "interface-text"
+    interaction_event_limit: int = 50
+
 
 def get_config() -> SandyConfig:
     return SandyConfig()

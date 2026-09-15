@@ -136,6 +136,7 @@ def agency_service(
         max_action_attempts=config.max_action_attempts,
         recent_action_limit=config.recent_action_limit,
         security_service=security_service,
+        allow_privileged_authority=True,
     )
     service.initialize()
     return service

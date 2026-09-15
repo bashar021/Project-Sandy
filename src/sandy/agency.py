@@ -9,6 +9,12 @@ from uuid import uuid4
 from .state import SandyState
 from .world import PROVENANCE_SOURCES
 
+try:
+    from .security import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
+except ImportError:  # pragma: no cover
+    SYSTEM_PRINCIPAL_ID = "system-primary"
+    USER_PRINCIPAL_ID = "user-primary"
+
 
 RISK_LEVELS = frozenset({"low", "medium", "high", "critical"})
 CAPABILITY_CATEGORIES = frozenset(
@@ -1426,6 +1432,7 @@ class AgencyService:
         recent_action_limit: int = 5,
         register_default_test_capabilities: bool = True,
         security_service: Any | None = None,
+        allow_privileged_authority: bool = False,
     ) -> None:
         self.state = state
         self.capabilities = CapabilityStore(state)
@@ -1443,6 +1450,32 @@ class AgencyService:
         }
         self._register_defaults = register_default_test_capabilities
         self.security_service = security_service
+        # When True, create_action may establish system/sandy authority.
+        # Kernel/local fixtures set True; untrusted callers should leave False.
+        self.allow_privileged_authority = allow_privileged_authority
+        self._wrap_capability_registration()
+
+    def _wrap_capability_registration(self) -> None:
+        original = self.capabilities.create_capability
+
+        def _create_capability(*args: Any, **kwargs: Any) -> Capability:
+            capability = original(*args, **kwargs)
+            self._on_capability_registered(capability.capability_id)
+            return capability
+
+        self.capabilities.create_capability = _create_capability  # type: ignore[method-assign]
+
+    def _on_capability_registered(self, capability_id: str) -> None:
+        if self.security_service is None:
+            return
+        # System may execute newly registered capabilities; no wildcard grant.
+        self.security_service.bootstrap_grant_capability_execute(
+            SYSTEM_PRINCIPAL_ID, capability_id
+        )
+        if capability_id in {TEST_ECHO_CAPABILITY_ID, TEST_FAIL_CAPABILITY_ID}:
+            self.security_service.bootstrap_grant_capability_execute(
+                USER_PRINCIPAL_ID, capability_id
+            )
 
     def initialize(self) -> None:
         self.capabilities.initialize()
@@ -1608,11 +1641,21 @@ class AgencyService:
         requires_approval = self._policy_requires_approval(capability)
         initial_status = "awaiting_approval" if requires_approval else "proposed"
         approval_status = "pending" if requires_approval else None
+        # Establish authority at creation — claims alone never become system.
+        authority = requested_by
+        if self.security_service is not None:
+            try:
+                authority = self.security_service.normalize_action_authority(
+                    requested_by,
+                    allow_privileged=self.allow_privileged_authority,
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise AgencyError(str(exc)) from exc
         action = self.store.create_action(
             intent_id=intent.intent_id,
             capability_id=capability.capability_id,
             parameters=params,
-            requested_by=requested_by,
+            requested_by=authority,
             approval_required=requires_approval,
             approval_status=approval_status,
             risk_level=capability.risk_level,
@@ -1630,6 +1673,7 @@ class AgencyService:
                 "capability_id": capability.capability_id,
                 "approval_required": requires_approval,
                 "dry_run": dry_run,
+                "authority_principal_id": authority,
             },
         )
         if requires_approval:
@@ -1956,7 +2000,10 @@ class AgencyService:
         if action.dry_run:
             return self.preview_action(action_id)
 
-        # Failed actions may retry only with remaining attempts.
+        if action.status == "cancelled":
+            raise AgencyError("Cancelled actions cannot execute")
+
+        # Failed actions may retry only with remaining attempts — still security-gated.
         if action.status == "failed":
             if action.attempt_count >= action.max_attempts:
                 raise AgencyError("Maximum attempts exhausted")
@@ -1970,31 +2017,49 @@ class AgencyService:
         if not permission.allowed:
             raise AgencyError(permission.reason)
 
-        # Security control plane recheck immediately before execution.
-        if self.security_service is not None:
-            capability = self.capabilities.get_capability(action.capability_id)
-            principal_id = self.security_service.resolve_principal_from_requested_by(
-                action.requested_by
-            )
-            approvals = self.store.list_approvals(action_id)
+        # Security control plane is mandatory for real execution.
+        if self.security_service is None:
+            raise AgencyError("Security control plane required for execution")
+
+        def _security_gate() -> None:
+            current = self._require_action(action_id)
+            if current.status == "cancelled":
+                raise AgencyError("Cancelled actions cannot execute")
+            capability = self.capabilities.get_capability(current.capability_id)
+            try:
+                principal_id = self.security_service.resolve_established_principal(
+                    current.requested_by
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise AgencyError(str(exc)) from exc
+            approvals = [
+                item
+                for item in self.store.list_approvals(action_id)
+                if item.status == "approved"
+            ]
             latest_approval = approvals[-1] if approvals else None
+            # Persisted approval status only — ignore caller-supplied claims.
+            approval_status = current.approval_status
             security_decision = self.security_service.authorize_action_execution(
                 principal_id=principal_id,
-                action_id=action.action_id,
-                capability_id=action.capability_id,
+                action_id=current.action_id,
+                capability_id=current.capability_id,
                 capability_enabled=bool(capability.enabled) if capability else False,
-                approval_required=action.approval_required,
-                approval_status=action.approval_status,
+                approval_required=current.approval_required,
+                approval_status=approval_status,
                 approval_action_id=(
                     latest_approval.action_id if latest_approval else None
                 ),
+                capability_registered=capability is not None
+                and current.capability_id in self._executors,
             )
             if not security_decision.allowed:
                 raise AgencyError(security_decision.reason)
 
+        _security_gate()
+
         # Transition to executing.
         if action.status == "proposed":
-            # Low-risk no-approval path: proposed → approved → executing
             action = self.store.update_action_status(action_id, "approved")
         action = self.store.update_action_status(
             action_id,
@@ -2007,6 +2072,11 @@ class AgencyService:
             {"attempt_number": action.attempt_count},
         )
 
+        # Final security re-check immediately before executor invocation (TOCTOU).
+        _security_gate()
+        action = self._require_action(action_id)
+        if action.capability_id not in self._executors:
+            raise AgencyError("No executor registered for capability")
         executor = self._executors[action.capability_id]
         started = _now()
         try:

@@ -616,8 +616,12 @@ class AgentService:
         kwargs.setdefault("max_iterations", self.max_agent_iterations)
         agent = self.store.create_agent(*args, **kwargs)
         if self.security_service is not None:
+            from .security import SYSTEM_PRINCIPAL_ID
+
             self.security_service.register_agent_principal(
-                agent.agent_id, list(agent.allowed_capability_ids)
+                SYSTEM_PRINCIPAL_ID,
+                agent.agent_id,
+                list(agent.allowed_capability_ids),
             )
         return agent
 
@@ -701,9 +705,13 @@ class AgentService:
                 try:
                     principal_id = f"agent:{agent.agent_id}"
                     if self.security_service is not None:
+                        from .security import SYSTEM_PRINCIPAL_ID
+
                         # Ensure agent principal exists with allowlist grants.
                         self.security_service.register_agent_principal(
-                            agent.agent_id, list(agent.allowed_capability_ids)
+                            SYSTEM_PRINCIPAL_ID,
+                            agent.agent_id,
+                            list(agent.allowed_capability_ids),
                         )
                         decision = self.security_service.authorize(
                             principal_id,

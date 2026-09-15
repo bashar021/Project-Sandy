@@ -382,16 +382,16 @@ class SecurityService:
         ]
         for principal_id, ptype, name, trust in defaults:
             if self.get_principal(principal_id) is None:
-                self.create_principal(
+                self._bootstrap_create_principal(
                     principal_id,
                     ptype,
                     name,
                     trust_level=trust,
-                    source="system",
+                    source="bootstrap",
                 )
 
     def _ensure_default_grants(self) -> None:
-        # Least-privilege defaults for local Phase 1 operation.
+        # Least-privilege defaults: NO wildcard execute on "capability".
         user_ops = [
             ("read", "memory"),
             ("write", "memory"),
@@ -411,20 +411,20 @@ class SecurityService:
             ("update", "personality"),
             ("execute", "capability:test.echo"),
             ("execute", "capability:test.fail"),
-            ("execute", "capability"),
             ("approve", "action"),
             ("apply_learning", "learning_signal"),
             ("inspect", "audit"),
             ("read", "session"),
             ("create", "session"),
             ("read", "interface"),
+            ("create", "agent"),
         ]
         for operation, resource in user_ops:
-            self.grant_permission(
-                USER_PRINCIPAL_ID, operation, resource, source="system"
+            self._bootstrap_grant_permission(
+                USER_PRINCIPAL_ID, operation, resource, source="bootstrap"
             )
-            self.grant_permission(
-                SANDY_PRINCIPAL_ID, operation, resource, source="system"
+            self._bootstrap_grant_permission(
+                SANDY_PRINCIPAL_ID, operation, resource, source="bootstrap"
             )
         system_ops = [
             ("change_policy", "policy"),
@@ -432,14 +432,16 @@ class SecurityService:
             ("change_trust", "principal"),
             ("create", "principal"),
             ("update", "principal"),
-            ("execute", "capability"),
+            ("create", "agent"),
+            ("execute", "capability:test.echo"),
+            ("execute", "capability:test.fail"),
             ("approve", "action"),
             ("inspect", "audit"),
             ("export", "database"),
         ]
         for operation, resource in system_ops:
-            self.grant_permission(
-                SYSTEM_PRINCIPAL_ID, operation, resource, source="system"
+            self._bootstrap_grant_permission(
+                SYSTEM_PRINCIPAL_ID, operation, resource, source="bootstrap"
             )
 
     def get_policy(self) -> SecurityPolicy:
@@ -447,7 +449,15 @@ class SecurityService:
             return self._ensure_policy()
         return self._policy
 
-    def create_principal(
+    def _require_actor(self, actor_principal_id: str) -> SecurityPrincipal:
+        actor = self.get_principal(actor_principal_id)
+        if actor is None:
+            raise SecurityError("Unknown actor principal")
+        if actor.status != "active":
+            raise SecurityError(f"Actor principal is {actor.status}")
+        return actor
+
+    def _bootstrap_create_principal(
         self,
         principal_id: str,
         principal_type: str,
@@ -455,8 +465,9 @@ class SecurityService:
         *,
         trust_level: str = "standard",
         status: str = "active",
-        source: str = "system",
+        source: str = "bootstrap",
     ) -> SecurityPrincipal:
+        """Initialization-only principal creation. Not a runtime admin API."""
         if principal_type not in PRINCIPAL_TYPES:
             raise SecurityError(f"Invalid principal_type: {principal_type}")
         if trust_level not in TRUST_LEVELS:
@@ -465,9 +476,11 @@ class SecurityService:
             raise SecurityError(f"Invalid status: {status}")
         if self.get_principal(principal_id) is not None:
             raise SecurityError(f"Principal already exists: {principal_id}")
-        # Agents/interfaces/capabilities cannot be created as system trust.
-        if principal_type in {"agent", "interface", "capability"} and trust_level == "system":
-            raise SecurityError("Principal type cannot have system trust")
+        if principal_type in {"agent", "interface", "capability"} and trust_level in {
+            "system",
+            "trusted",
+        }:
+            raise SecurityError("Bounded principal types cannot have privileged trust")
         now = _now()
         principal = SecurityPrincipal(
             principal_id=principal_id,
@@ -499,10 +512,128 @@ class SecurityService:
         )
         self.record_event(
             "principal_created",
-            reason=f"Created principal {principal_id}",
+            reason=f"Bootstrap created principal {principal_id}",
             principal_id=principal_id,
         )
         return principal
+
+    def _bootstrap_grant_permission(
+        self,
+        principal_id: str,
+        operation: str,
+        resource: str,
+        *,
+        source: str = "bootstrap",
+        grant_id: str | None = None,
+    ) -> PermissionGrant:
+        """Initialization-only grant. Not a runtime admin API."""
+        if self.get_principal(principal_id) is None:
+            raise SecurityError(f"Unknown principal: {principal_id}")
+        if operation not in OPERATIONS:
+            raise SecurityError(f"Invalid operation: {operation}")
+        rtype = resource_type_of(resource)
+        if rtype not in RESOURCE_TYPES:
+            raise SecurityError(f"Invalid resource type: {rtype}")
+        # Never accept type-level capability execute wildcards.
+        if operation == "execute" and resource == "capability":
+            raise SecurityError(
+                "Wildcard capability execute grants are not permitted"
+            )
+        existing = self.state.fetch_one(
+            """
+            SELECT grant_id FROM security_permissions
+            WHERE principal_id=? AND operation=? AND resource=?
+            """,
+            (principal_id, operation, resource),
+        )
+        if existing is not None:
+            return PermissionGrant(
+                grant_id=existing[0],
+                principal_id=principal_id,
+                operation=operation,
+                resource=resource,
+                allowed=True,
+                source=source,
+                created_at=_now(),
+            )
+        if grant_id is None:
+            grant_id = f"grant-{uuid4().hex}"
+        now = _now()
+        self.state.execute(
+            """
+            INSERT INTO security_permissions (
+                grant_id, principal_id, operation, resource, allowed, source, created_at
+            ) VALUES (?, ?, ?, ?, 1, ?, ?)
+            """,
+            (grant_id, principal_id, operation, resource, source, now),
+        )
+        return PermissionGrant(
+            grant_id=grant_id,
+            principal_id=principal_id,
+            operation=operation,
+            resource=resource,
+            allowed=True,
+            source=source,
+            created_at=now,
+        )
+
+    def create_principal(
+        self,
+        actor_principal_id: str,
+        principal_id: str,
+        principal_type: str,
+        name: str,
+        *,
+        trust_level: str = "standard",
+        status: str = "active",
+        source: str = "runtime",
+    ) -> SecurityPrincipal:
+        """Runtime principal creation — requires authorized actor."""
+        actor = self._require_actor(actor_principal_id)
+        decision = self.authorize(actor_principal_id, "create", "principal")
+        if not decision.allowed:
+            self.record_event(
+                "security_violation",
+                reason="Unauthorized principal creation attempt",
+                principal_id=actor_principal_id,
+                operation="create",
+                resource="principal",
+                decision="denied",
+            )
+            raise SecurityError(decision.reason)
+
+        # Privileged identities require system actor.
+        privileged = principal_type == "system" or trust_level in {"system", "trusted"}
+        if privileged and actor.principal_type != "system":
+            self.record_event(
+                "security_violation",
+                reason="Non-system actor cannot create privileged principal",
+                principal_id=actor_principal_id,
+                operation="create",
+                resource="principal",
+                decision="denied",
+            )
+            raise SecurityError("Cannot create privileged principal")
+        if principal_id == SYSTEM_PRINCIPAL_ID:
+            raise SecurityError("Cannot create reserved system-primary principal")
+        if actor_principal_id == principal_id:
+            raise SecurityError("Cannot recreate own principal")
+        if principal_type in {"agent", "interface", "capability"} and trust_level in {
+            "system",
+            "trusted",
+        }:
+            raise SecurityError("Bounded principal types cannot have privileged trust")
+        if actor.principal_type == "sandy" and trust_level == "system":
+            raise SecurityError("Sandy cannot self-escalate to system")
+
+        return self._bootstrap_create_principal(
+            principal_id,
+            principal_type,
+            name,
+            trust_level=trust_level,
+            status=status,
+            source=source,
+        )
 
     def get_principal(self, principal_id: str) -> SecurityPrincipal | None:
         row = self.state.fetch_one(
@@ -549,15 +680,40 @@ class SecurityService:
         ]
 
     def set_principal_status(
-        self, principal_id: str, status: str
+        self,
+        actor_principal_id: str,
+        principal_id: str,
+        status: str,
     ) -> SecurityPrincipal:
+        actor = self._require_actor(actor_principal_id)
+        decision = self.authorize(actor_principal_id, "update", "principal")
+        if not decision.allowed:
+            self.record_event(
+                "security_violation",
+                reason="Unauthorized principal lifecycle change",
+                principal_id=actor_principal_id,
+                operation="update",
+                resource=f"principal:{principal_id}",
+                decision="denied",
+            )
+            raise SecurityError(decision.reason)
         principal = self.get_principal(principal_id)
         if principal is None:
             raise SecurityError(f"Unknown principal: {principal_id}")
         if status not in PRINCIPAL_STATUSES:
             raise SecurityError(f"Invalid status: {status}")
         if principal.status == "revoked" and status == "active":
-            raise SecurityError("Revoked principal cannot be reactivated without admin API")
+            raise SecurityError(
+                "Revoked principal cannot be reactivated without admin API"
+            )
+        # Ordinary actors cannot disable/revoke system principal.
+        if principal.principal_type == "system" and actor.principal_type != "system":
+            raise SecurityError("Cannot modify system principal lifecycle")
+        if actor_principal_id == principal_id and status in {"disabled", "revoked"}:
+            # Self-disable of non-system is allowed only for user lowering own access;
+            # self-reactivation or privilege games still require authorization above.
+            if actor.principal_type == "system":
+                raise SecurityError("System principal cannot disable itself")
         now = _now()
         self.state.execute(
             """
@@ -571,7 +727,9 @@ class SecurityService:
         self.record_event(
             event if status != "active" else "principal_created",
             reason=f"Principal status set to {status}",
-            principal_id=principal_id,
+            principal_id=actor_principal_id,
+            resource=f"principal:{principal_id}",
+            operation="update",
         )
         updated = self.get_principal(principal_id)
         assert updated is not None
@@ -593,14 +751,18 @@ class SecurityService:
         target = self.get_principal(target_principal_id)
         if target is None:
             raise SecurityError(f"Unknown principal: {target_principal_id}")
-        if target.principal_type in {"agent", "interface", "capability"} and trust_level == "system":
-            raise SecurityError("Cannot escalate principal type to system trust")
-        # Self-escalation denied unless system actor.
+        if target.principal_type in {"agent", "interface", "capability"} and trust_level in {
+            "system",
+            "trusted",
+        }:
+            raise SecurityError("Cannot escalate principal type to privileged trust")
         actor = self.get_principal(actor_principal_id)
         if actor is None or actor.principal_type != "system":
             if actor_principal_id == target_principal_id:
                 raise SecurityError("Cannot change own trust level")
             raise SecurityError("Only system principal may change trust levels")
+        if target_principal_id == SANDY_PRINCIPAL_ID and trust_level == "system":
+            raise SecurityError("Sandy cannot be escalated to system")
         now = _now()
         self.state.execute(
             """
@@ -610,7 +772,7 @@ class SecurityService:
             (trust_level, now, target_principal_id),
         )
         self.record_event(
-            "security_violation" if False else "permission_granted",
+            "permission_granted",
             reason=f"Trust level set to {trust_level}",
             principal_id=actor_principal_id,
             resource=f"principal:{target_principal_id}",
@@ -622,56 +784,119 @@ class SecurityService:
 
     def grant_permission(
         self,
+        actor_principal_id: str,
         principal_id: str,
         operation: str,
         resource: str,
         *,
-        source: str = "system",
+        source: str = "runtime",
         grant_id: str | None = None,
     ) -> PermissionGrant:
-        if self.get_principal(principal_id) is None:
-            raise SecurityError(f"Unknown principal: {principal_id}")
-        if operation not in OPERATIONS:
-            raise SecurityError(f"Invalid operation: {operation}")
-        rtype = resource_type_of(resource)
-        if rtype not in RESOURCE_TYPES:
-            raise SecurityError(f"Invalid resource type: {rtype}")
-        existing = self.state.fetch_one(
+        """Runtime permission grant — requires authorized actor."""
+        actor = self._require_actor(actor_principal_id)
+        decision = self.authorize(
+            actor_principal_id, "change_permission", "permission"
+        )
+        if not decision.allowed:
+            self.record_event(
+                "permission_denied",
+                reason="Unauthorized permission grant attempt",
+                principal_id=actor_principal_id,
+                operation="change_permission",
+                resource=resource,
+                decision="denied",
+            )
+            raise SecurityError(decision.reason)
+        # No self-grant except by system actor.
+        if actor_principal_id == principal_id and actor.principal_type != "system":
+            self.record_event(
+                "security_violation",
+                reason="Self-grant denied",
+                principal_id=actor_principal_id,
+                operation=operation,
+                resource=resource,
+                decision="denied",
+            )
+            raise SecurityError("Principals cannot grant permissions to themselves")
+        privileged_ops = {
+            "change_policy",
+            "change_permission",
+            "change_trust",
+            "export",
+        }
+        if operation in privileged_ops and actor.principal_type != "system":
+            raise SecurityError("Only system may grant privileged operations")
+        if operation == "execute" and resource == "capability":
+            raise SecurityError(
+                "Wildcard capability execute grants are not permitted"
+            )
+        grant = self._bootstrap_grant_permission(
+            principal_id,
+            operation,
+            resource,
+            source=source,
+            grant_id=grant_id,
+        )
+        self.record_event(
+            "permission_granted",
+            reason=f"Granted {operation} on {resource}",
+            principal_id=actor_principal_id,
+            operation=operation,
+            resource=resource,
+            decision="allowed",
+        )
+        return grant
+
+    def revoke_permission(
+        self,
+        actor_principal_id: str,
+        principal_id: str,
+        operation: str,
+        resource: str,
+    ) -> None:
+        decision = self.authorize(
+            actor_principal_id, "change_permission", "permission"
+        )
+        if not decision.allowed:
+            raise SecurityError(decision.reason)
+        self.state.execute(
             """
-            SELECT grant_id FROM security_permissions
+            DELETE FROM security_permissions
             WHERE principal_id=? AND operation=? AND resource=?
             """,
             (principal_id, operation, resource),
         )
-        if existing is not None:
-            return PermissionGrant(
-                grant_id=existing[0],
-                principal_id=principal_id,
-                operation=operation,
-                resource=resource,
-                allowed=True,
-                source=source,
-                created_at=_now(),
-            )
-        if grant_id is None:
-            grant_id = f"grant-{uuid4().hex}"
-        now = _now()
-        self.state.execute(
-            """
-            INSERT INTO security_permissions (
-                grant_id, principal_id, operation, resource, allowed, source, created_at
-            ) VALUES (?, ?, ?, ?, 1, ?, ?)
-            """,
-            (grant_id, principal_id, operation, resource, source, now),
-        )
-        return PermissionGrant(
-            grant_id=grant_id,
-            principal_id=principal_id,
+        self.record_event(
+            "permission_denied",
+            reason=f"Revoked {operation} on {resource}",
+            principal_id=actor_principal_id,
             operation=operation,
             resource=resource,
-            allowed=True,
-            source=source,
-            created_at=now,
+            decision="revoked",
+        )
+
+    def grant_capability_execute(
+        self,
+        actor_principal_id: str,
+        principal_id: str,
+        capability_id: str,
+    ) -> PermissionGrant:
+        return self.grant_permission(
+            actor_principal_id,
+            principal_id,
+            "execute",
+            f"capability:{capability_id}",
+        )
+
+    def bootstrap_grant_capability_execute(
+        self, principal_id: str, capability_id: str
+    ) -> PermissionGrant:
+        """Trusted internal grant used when Agency registers a capability."""
+        return self._bootstrap_grant_permission(
+            principal_id,
+            "execute",
+            f"capability:{capability_id}",
+            source="capability_registration",
         )
 
     def authorize(
@@ -803,7 +1028,12 @@ class SecurityService:
     def _find_grant(
         self, principal_id: str, operation: str, resource: str
     ) -> PermissionGrant | None:
-        for candidate in (resource, resource_type_of(resource)):
+        # Capability execute requires an exact capability:{id} grant — no type wildcard.
+        if operation == "execute" and resource_type_of(resource) == "capability":
+            candidates = (resource,) if ":" in resource else ()
+        else:
+            candidates = (resource, resource_type_of(resource))
+        for candidate in candidates:
             row = self.state.fetch_one(
                 """
                 SELECT grant_id, principal_id, operation, resource, allowed, source, created_at
@@ -835,20 +1065,32 @@ class SecurityService:
         approval_status: str | None,
         approval_action_id: str | None = None,
         correlation_id: str | None = None,
+        capability_registered: bool = True,
     ) -> PermissionDecision:
-        # Approval binding check.
+        if not capability_registered:
+            self.record_event(
+                "capability_access_denied",
+                reason="Capability is not registered",
+                principal_id=principal_id,
+                action_id=action_id,
+                resource=f"capability:{capability_id}",
+                correlation_id=correlation_id,
+                decision="denied",
+            )
+            return PermissionDecision(
+                allowed=False,
+                reason="Capability is not registered",
+                policy_id=self.get_policy().policy_id,
+                policy_version=self.get_policy().version,
+                principal_id=principal_id,
+                operation="execute",
+                resource=f"capability:{capability_id}",
+                requires_approval=approval_required,
+                created_at=_now(),
+            )
+        # Approval binding check — status must come from persisted Agency state.
         if approval_required:
             if approval_status != "approved":
-                decision = self.authorize(
-                    principal_id,
-                    "execute",
-                    f"capability:{capability_id}",
-                    action_id=action_id,
-                    correlation_id=correlation_id,
-                    requires_approval=True,
-                    capability_enabled=capability_enabled,
-                )
-                # Even if grant exists, missing approval denies execution.
                 self.record_event(
                     "approval_rejected",
                     reason="Approval required but not granted",
@@ -869,7 +1111,7 @@ class SecurityService:
                     requires_approval=True,
                     created_at=_now(),
                 )
-            if approval_action_id is not None and approval_action_id != action_id:
+            if approval_action_id is None or approval_action_id != action_id:
                 self.record_event(
                     "approval_rejected",
                     reason="Approval bound to a different action",
@@ -908,24 +1150,60 @@ class SecurityService:
         )
 
     def register_agent_principal(
-        self, agent_id: str, allowed_capability_ids: list[str]
+        self,
+        actor_principal_id: str,
+        agent_id: str,
+        allowed_capability_ids: list[str],
     ) -> SecurityPrincipal:
+        """Register an agent principal with explicit capability grants only."""
+        actor = self._require_actor(actor_principal_id)
+        decision = self.authorize(actor_principal_id, "create", "agent")
+        if not decision.allowed:
+            self.record_event(
+                "agent_authorization_denied",
+                reason="Unauthorized agent principal registration",
+                principal_id=actor_principal_id,
+                operation="create",
+                resource="agent",
+                decision="denied",
+            )
+            raise SecurityError(decision.reason)
+        if actor.principal_type == "agent":
+            raise SecurityError("Agents cannot register agent principals")
         principal_id = f"agent:{agent_id}"
         if self.get_principal(principal_id) is None:
-            self.create_principal(
+            self._bootstrap_create_principal(
                 principal_id,
                 "agent",
                 f"Agent {agent_id}",
                 trust_level="standard",
-                source="system",
+                source="agent_registration",
             )
+        else:
+            existing = self.get_principal(principal_id)
+            if existing is not None and existing.trust_level in {"system", "trusted"}:
+                raise SecurityError("Agent principal has illegal privileged trust")
         for capability_id in allowed_capability_ids:
-            self.grant_permission(
+            if not capability_id or ":" in capability_id and not capability_id.startswith(
+                "capability:"
+            ):
+                # allow raw capability ids only
+                pass
+            if capability_id == "*" or capability_id == "capability":
+                raise SecurityError("Wildcard agent capabilities are not permitted")
+            self._bootstrap_grant_permission(
                 principal_id,
                 "execute",
                 f"capability:{capability_id}",
-                source="system",
+                source="agent_registration",
             )
+        self.record_event(
+            "principal_created",
+            reason=f"Registered agent principal {principal_id}",
+            principal_id=actor_principal_id,
+            resource=principal_id,
+            operation="create",
+        )
         return self.get_principal(principal_id)  # type: ignore[return-value]
 
     def classify(self, resource: str) -> str:
@@ -1081,6 +1359,7 @@ class SecurityService:
         return self.list_security_events(correlation_id=correlation_id, limit=None)
 
     def verify_audit_chain(self) -> dict[str, Any]:
+        """Verify hash chain. Does not append events (avoids masking tampering)."""
         events = self.list_security_events(limit=None)
         previous_hash = "GENESIS"
         for event in events:
@@ -1102,11 +1381,6 @@ class SecurityService:
                 (previous_hash + "|" + payload).encode("utf-8")
             ).hexdigest()
             if event.previous_hash != previous_hash or event.event_hash != expected:
-                self.record_event(
-                    "audit_verification_failed",
-                    reason=f"Tamper evidence failed at {event.event_id}",
-                    decision="failed",
-                )
                 return {
                     "valid": False,
                     "failed_event_id": event.event_id,
@@ -1144,25 +1418,86 @@ class SecurityService:
             raise SecurityError(f"Unknown principal: {principal_id}")
         return {
             "principal": principal.to_dict(),
-            "note": "Trust level alone never authorizes dangerous actions.",
+            "note": "Trust level alone never authorizes dangerous actions. "
+            "Phase 1 principals are local identities, not cryptographic authentication.",
         }
 
-    def resolve_principal_from_requested_by(self, requested_by: str) -> str:
-        if requested_by.startswith("agent:"):
-            return requested_by
-        if requested_by in {USER_PRINCIPAL_ID, SANDY_PRINCIPAL_ID, SYSTEM_PRINCIPAL_ID}:
-            return requested_by
-        if requested_by in {"user", "system", "sandy"}:
-            return {
-                "user": USER_PRINCIPAL_ID,
-                "system": SYSTEM_PRINCIPAL_ID,
-                "sandy": SANDY_PRINCIPAL_ID,
-            }[requested_by]
-        # Known principal IDs are used as-is (least surprise for tests/integration).
-        if self.get_principal(requested_by) is not None:
-            return requested_by
-        # External free-form claims never become system; attribute to user only.
+    def resolve_principal_claim(self, claimed: str) -> str:
+        """
+        Untrusted claim path: never establishes system/sandy authority.
+        External text/metadata/model output must use this path.
+        """
+        claimed = (claimed or "").strip()
+        if claimed.startswith("agent:"):
+            principal = self.get_principal(claimed)
+            if principal is not None and principal.status == "active":
+                return claimed
+            return USER_PRINCIPAL_ID
+        if claimed in {USER_PRINCIPAL_ID, "user"}:
+            return USER_PRINCIPAL_ID
+        # Spoofing system/sandy/privileged IDs via claims → low privilege only.
         return USER_PRINCIPAL_ID
+
+    def resolve_established_principal(self, principal_id: str) -> str:
+        """
+        Trusted principal context established by Agency/Kernel — not a claim.
+        """
+        principal = self.get_principal(principal_id)
+        if principal is None:
+            raise SecurityError("Unknown established principal")
+        if principal.status != "active":
+            raise SecurityError(f"Established principal is {principal.status}")
+        return principal.principal_id
+
+    def normalize_action_authority(
+        self,
+        requested_by: str,
+        *,
+        allow_privileged: bool = False,
+    ) -> str:
+        """
+        Convert create_action requested_by into an established principal id.
+        Privileged system/sandy authority requires allow_privileged=True from
+        trusted Agency configuration — claims alone never elevate.
+        """
+        requested_by = (requested_by or "").strip()
+        if requested_by.startswith("agent:"):
+            return self.resolve_established_principal(requested_by)
+        alias = {
+            "user": USER_PRINCIPAL_ID,
+            "system": SYSTEM_PRINCIPAL_ID,
+            "sandy": SANDY_PRINCIPAL_ID,
+            USER_PRINCIPAL_ID: USER_PRINCIPAL_ID,
+            SYSTEM_PRINCIPAL_ID: SYSTEM_PRINCIPAL_ID,
+            SANDY_PRINCIPAL_ID: SANDY_PRINCIPAL_ID,
+        }.get(requested_by)
+        if alias is None:
+            # Unknown free-form → if principal exists use it, else user.
+            if self.get_principal(requested_by) is not None:
+                return self.resolve_established_principal(requested_by)
+            return USER_PRINCIPAL_ID
+        if alias in {SYSTEM_PRINCIPAL_ID, SANDY_PRINCIPAL_ID} and not allow_privileged:
+            # Do not elevate from untrusted create_action path.
+            return USER_PRINCIPAL_ID
+        return self.resolve_established_principal(alias)
+
+    def resolve_principal_from_requested_by(
+        self,
+        requested_by: str,
+        *,
+        established: bool = False,
+        allow_privileged: bool = False,
+    ) -> str:
+        """
+        Compatibility wrapper.
+        established=False → claim path (never system).
+        established=True → normalize_action_authority.
+        """
+        if not established:
+            return self.resolve_principal_claim(requested_by)
+        return self.normalize_action_authority(
+            requested_by, allow_privileged=allow_privileged
+        )
 
     def check_permission(
         self,

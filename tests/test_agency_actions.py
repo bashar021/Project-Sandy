@@ -91,7 +91,7 @@ def test_cancellation(agency_service: AgencyService):
     action = _make_echo_action(agency_service, action_id="action-cancel")
     cancelled = agency_service.cancel_action(action.action_id, reason="user cancel")
     assert cancelled.status == "cancelled"
-    with pytest.raises(AgencyError, match="Cannot cancel|prevents execution|status"):
+    with pytest.raises(AgencyError, match="Cannot cancel|prevents execution|status|Cancelled"):
         agency_service.execute_action(action.action_id)
 
 

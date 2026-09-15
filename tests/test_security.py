@@ -46,10 +46,14 @@ def test_unknown_principal_denied(security_service: SecurityService) -> None:
 
 def test_disabled_principal_denied(security_service: SecurityService) -> None:
     security_service.create_principal(
-        "principal-temp", "user", "Temp", trust_level="standard"
+        SYSTEM_PRINCIPAL_ID, "principal-temp", "user", "Temp", trust_level="standard"
     )
-    security_service.grant_permission("principal-temp", "read", "memory")
-    security_service.set_principal_status("principal-temp", "disabled")
+    security_service.grant_permission(
+        SYSTEM_PRINCIPAL_ID, "principal-temp", "read", "memory"
+    )
+    security_service.set_principal_status(
+        SYSTEM_PRINCIPAL_ID, "principal-temp", "disabled"
+    )
     decision = security_service.authorize("principal-temp", "read", "memory")
     assert decision.allowed is False
     assert "disabled" in decision.reason
@@ -57,10 +61,14 @@ def test_disabled_principal_denied(security_service: SecurityService) -> None:
 
 def test_revoked_principal_denied(security_service: SecurityService) -> None:
     security_service.create_principal(
-        "principal-rev", "user", "Rev", trust_level="standard"
+        SYSTEM_PRINCIPAL_ID, "principal-rev", "user", "Rev", trust_level="standard"
     )
-    security_service.grant_permission("principal-rev", "read", "memory")
-    security_service.set_principal_status("principal-rev", "revoked")
+    security_service.grant_permission(
+        SYSTEM_PRINCIPAL_ID, "principal-rev", "read", "memory"
+    )
+    security_service.set_principal_status(
+        SYSTEM_PRINCIPAL_ID, "principal-rev", "revoked"
+    )
     decision = security_service.authorize("principal-rev", "read", "memory")
     assert decision.allowed is False
     assert "revoked" in decision.reason
@@ -75,15 +83,23 @@ def test_user_not_system(security_service: SecurityService) -> None:
 
 
 def test_agent_cannot_be_system_trust(security_service: SecurityService) -> None:
-    with pytest.raises(SecurityError, match="system trust"):
+    with pytest.raises(SecurityError):
         security_service.create_principal(
-            "agent:bad", "agent", "Bad", trust_level="system"
+            USER_PRINCIPAL_ID, "agent:bad", "agent", "Bad", trust_level="system"
+        )
+    with pytest.raises(SecurityError):
+        security_service._bootstrap_create_principal(
+            "agent:bad2", "agent", "Bad", trust_level="system"
         )
 
 
 def test_interface_not_user_authority(security_service: SecurityService) -> None:
     security_service.create_principal(
-        "interface-text", "interface", "Text IF", trust_level="external"
+        SYSTEM_PRINCIPAL_ID,
+        "interface-text",
+        "interface",
+        "Text IF",
+        trust_level="external",
     )
     decision = security_service.authorize("interface-text", "change_policy", "policy")
     assert decision.allowed is False
@@ -114,7 +130,7 @@ def test_default_deny_unknown_operation(security_service: SecurityService) -> No
 
 def test_default_deny_without_grant(security_service: SecurityService) -> None:
     security_service.create_principal(
-        "principal-empty", "user", "Empty", trust_level="standard"
+        SYSTEM_PRINCIPAL_ID, "principal-empty", "user", "Empty", trust_level="standard"
     )
     decision = security_service.authorize("principal-empty", "read", "memory")
     assert decision.allowed is False
@@ -140,7 +156,9 @@ def test_explain_permission_decision(security_service: SecurityService) -> None:
 
 
 def test_agent_cannot_change_trust(security_service: SecurityService) -> None:
-    security_service.register_agent_principal("agent-esc", ["test.echo"])
+    security_service.register_agent_principal(
+        SYSTEM_PRINCIPAL_ID, "agent-esc", ["test.echo"]
+    )
     with pytest.raises(SecurityError):
         security_service.change_trust_level(
             "agent:agent-esc", "agent:agent-esc", "system"
@@ -263,7 +281,7 @@ def test_unauthorized_capability_execution_denied(agency_service, security_servi
         "test.restricted", agency_service._executors[TEST_ECHO_CAPABILITY_ID]
     )
     security_service.create_principal(
-        "principal-no-cap", "user", "NoCap", trust_level="standard"
+        SYSTEM_PRINCIPAL_ID, "principal-no-cap", "user", "NoCap", trust_level="standard"
     )
     intent = agency_service.create_intent(
         "Try restricted",
@@ -643,9 +661,11 @@ def test_principal_status_survives_restart(data_dir: Path) -> None:
     config = SandyConfig(data_dir=data_dir)
     k1 = create_kernel(config=config, model=MockModel())
     k1.security.create_principal(
-        "principal-persist", "user", "Persist", trust_level="standard"
+        SYSTEM_PRINCIPAL_ID, "principal-persist", "user", "Persist", trust_level="standard"
     )
-    k1.security.set_principal_status("principal-persist", "revoked")
+    k1.security.set_principal_status(
+        SYSTEM_PRINCIPAL_ID, "principal-persist", "revoked"
+    )
     policy_version = k1.security.get_policy().version
 
     k2 = create_kernel(config=config, model=MockModel())
@@ -679,8 +699,9 @@ from src.sandy.security import USER_PRINCIPAL_ID
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
-k.security.create_principal("principal-2p", "user", "TwoP", trust_level="standard")
-k.security.set_principal_status("principal-2p", "disabled")
+from src.sandy.security import SYSTEM_PRINCIPAL_ID as SID
+k.security.create_principal(SID, "principal-2p", "user", "TwoP", trust_level="standard")
+k.security.set_principal_status(SID, "principal-2p", "disabled")
 k.security.authorize(USER_PRINCIPAL_ID, "read", "memory")
 print("PROCESS_ONE_OK")
 """

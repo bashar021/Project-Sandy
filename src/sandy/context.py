@@ -91,6 +91,11 @@ class ContextSnapshot:
     interaction_session: Any | None = None
     perception_input: Any | None = None
     interaction_metadata: dict[str, Any] = field(default_factory=dict)
+    # Persistence / Infrastructure slice (additive).
+    infrastructure_status: str | None = None
+    runtime_status: str | None = None
+    persistence_status: str | None = None
+    recovery_status: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -200,6 +205,10 @@ class ContextSnapshot:
                 else self.perception_input
             ),
             "interaction_metadata": dict(self.interaction_metadata),
+            "infrastructure_status": self.infrastructure_status,
+            "runtime_status": self.runtime_status,
+            "persistence_status": self.persistence_status,
+            "recovery_status": self.recovery_status,
         }
 
 
@@ -233,6 +242,7 @@ class ContextService:
         learning_service: LearningService | None = None,
         interface_service: InterfaceService | None = None,
         perception_service: PerceptionService | None = None,
+        persistence_service: Any | None = None,
     ) -> None:
         self.world = world
         self.identity = identity
@@ -246,6 +256,7 @@ class ContextService:
         self.learning_service = learning_service
         self.interface_service = interface_service
         self.perception_service = perception_service
+        self.persistence_service = persistence_service
 
     def initialize(self) -> None:
         self.world.initialize()
@@ -680,6 +691,17 @@ class ContextService:
             )
             perception_input = perception_slice["perception_input"]
 
+        infrastructure_status = None
+        runtime_status = None
+        persistence_status = None
+        recovery_status = None
+        if self.persistence_service is not None:
+            infra = self.persistence_service.context_slice()
+            infrastructure_status = infra.get("infrastructure_status")
+            runtime_status = infra.get("runtime_status")
+            persistence_status = infra.get("persistence_status")
+            recovery_status = infra.get("recovery_status")
+
         return ContextSnapshot(
             identity={
                 "name": self.identity.name,
@@ -727,4 +749,8 @@ class ContextService:
             interaction_session=interaction_session,
             perception_input=perception_input,
             interaction_metadata=interaction_metadata,
+            infrastructure_status=infrastructure_status,
+            runtime_status=runtime_status,
+            persistence_status=persistence_status,
+            recovery_status=recovery_status,
         )

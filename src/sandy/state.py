@@ -1,17 +1,69 @@
+"""Persistent database state for Sandy — connection, transactions, SQLite settings."""
+
+from __future__ import annotations
+
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+
+# Local Phase 1 defaults:
+# - foreign_keys ON for referential integrity
+# - busy_timeout for brief lock waits during backup/concurrent access
+# - WAL for safer concurrent readers during backup (local single-machine)
+DEFAULT_BUSY_TIMEOUT_MS = 5000
+
+
+class TransactionConnection:
+    """Bound to a single SQLite connection for atomic multi-statement work."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def execute(
+        self, query: str, parameters: tuple[Any, ...] = ()
+    ) -> sqlite3.Cursor:
+        return self._connection.execute(query, parameters)
+
+    def fetch_one(
+        self, query: str, parameters: tuple[Any, ...] = ()
+    ) -> tuple[Any, ...] | None:
+        return self._connection.execute(query, parameters).fetchone()
+
+    def fetch_all(
+        self, query: str, parameters: tuple[Any, ...] = ()
+    ) -> list[tuple[Any, ...]]:
+        return list(self._connection.execute(query, parameters).fetchall())
+
+    def executescript(self, script: str) -> None:
+        self._connection.executescript(script)
 
 
 class SandyState:
     """Persistent database state for Sandy."""
 
-    def __init__(self, database_path: Path) -> None:
-        self.database_path = database_path
+    def __init__(
+        self,
+        database_path: Path,
+        *,
+        busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS,
+        enable_wal: bool = True,
+    ) -> None:
+        self.database_path = Path(database_path)
+        self.busy_timeout_ms = max(0, busy_timeout_ms)
+        self.enable_wal = enable_wal
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path)
+        connection = sqlite3.connect(self.database_path, timeout=self.busy_timeout_ms / 1000)
         connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute(f"PRAGMA busy_timeout = {int(self.busy_timeout_ms)}")
+        if self.enable_wal:
+            # Best-effort; ignore if filesystem cannot use WAL.
+            try:
+                connection.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.Error:
+                pass
         return connection
 
     def initialize(self) -> None:
@@ -34,6 +86,7 @@ class SandyState:
     ) -> None:
         with self._connect() as connection:
             connection.execute(query, parameters)
+            connection.commit()
 
     def fetch_one(
         self,
@@ -56,6 +109,24 @@ class SandyState:
                 query,
                 parameters,
             ).fetchall()
+
+    @contextmanager
+    def transaction(self) -> Iterator[TransactionConnection]:
+        """
+        Atomic multi-statement transaction.
+
+        BEGIN → yield bound connection → COMMIT on success / ROLLBACK on error.
+        """
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            yield TransactionConnection(connection)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def set(self, key: str, value: str) -> None:
         self.execute(

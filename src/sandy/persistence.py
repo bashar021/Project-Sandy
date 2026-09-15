@@ -1,0 +1,1237 @@
+"""Layer #14 — Persistence, Distributed Presence & Infrastructure (Phase 1 local)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import sqlite3
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .config import SandyConfig
+from .state import SandyState
+
+
+REQUIRED_SCHEMA_VERSION = 1
+SANDY_SOFTWARE_VERSION = "0.1.0"
+LOCAL_NODE_ID = "node-local"
+LOCAL_NODE_TYPE = "local-machine"
+
+# Core tables expected after Layers 1–13 domain initialization.
+# Infrastructure migrations do not create these; domain stores do.
+CORE_DOMAIN_TABLES = frozenset(
+    {
+        "system_state",
+        "memories",
+        "knowledge",
+        "conversations",
+        "conversation_messages",
+        "world_entities",
+        "world_relationships",
+        "reasoning_records",
+        "goals",
+        "values_catalog",
+        "motivations",
+        "plans",
+        "decisions",
+        "predictions",
+        "personality_profiles",
+        "capabilities",
+        "actions",
+        "agent_definitions",
+        "experiences",
+        "learning_signals",
+        "security_principals",
+        "security_policies",
+        "security_permissions",
+        "security_events",
+        "interfaces",
+        "interaction_sessions",
+    }
+)
+
+INFRASTRUCTURE_TABLES = frozenset(
+    {
+        "schema_migrations",
+        "runtime_instances",
+        "infrastructure_nodes",
+        "infrastructure_events",
+        "backup_records",
+    }
+)
+
+INFRASTRUCTURE_EVENT_TYPES = frozenset(
+    {
+        "runtime_started",
+        "runtime_shutdown",
+        "runtime_interrupted",
+        "migration_started",
+        "migration_completed",
+        "migration_failed",
+        "integrity_check",
+        "backup_started",
+        "backup_completed",
+        "backup_failed",
+        "backup_validated",
+        "restore_started",
+        "restore_completed",
+        "restore_failed",
+        "recovery_started",
+        "recovery_completed",
+        "recovery_failed",
+        "export_started",
+        "export_completed",
+        "export_failed",
+    }
+)
+
+
+class PersistenceError(ValueError):
+    """Raised for persistence / infrastructure failures. Fail clearly."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class InfrastructureNode:
+    node_id: str
+    node_type: str
+    status: str
+    created_at: str
+    last_seen_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RuntimeInstance:
+    runtime_id: str
+    node_id: str
+    started_at: str
+    shutdown_at: str | None
+    status: str
+    sandy_version: str
+    schema_version: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class IntegrityReport:
+    status: str  # healthy | degraded | failed
+    database_path: str
+    schema_version: int | None
+    required_schema_version: int
+    checks: dict[str, str]
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class MigrationResult:
+    success: bool
+    from_version: int
+    to_version: int
+    applied: list[str]
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class BackupResult:
+    success: bool
+    status: str  # backup_created | backup_validated | backup_failed
+    backup_id: str | None
+    backup_path: str | None
+    manifest_path: str | None
+    schema_version: int | None
+    checksum: str | None
+    validated: bool
+    error: str | None = None
+    created_at: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RestoreResult:
+    success: bool
+    status: str  # restore_completed | restore_failed
+    source_backup: str | None
+    target_database: str | None
+    safety_backup: str | None
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RecoveryStatus:
+    status: str  # clean | interrupted | recovered | degraded | failed
+    previous_runtime_id: str | None
+    current_runtime_id: str | None
+    previous_runtime_status: str | None
+    database_integrity: str
+    schema_status: str
+    migration_status: str
+    backup_status: str
+    warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class InfrastructureHealth:
+    database_status: str
+    schema_version: int | None
+    required_schema_version: int
+    sandy_version: str
+    runtime_instance: dict[str, Any] | None
+    previous_runtime_status: str | None
+    migration_status: str
+    backup_status: str
+    integrity_status: str
+    persistence_path: str
+    node: dict[str, Any] | None
+    recovery: dict[str, Any] | None
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class PersistenceService:
+    """
+    Phase 1 local persistence / infrastructure control plane.
+
+    Owns: schema lifecycle, integrity, backup/restore, runtime metadata, node foundation.
+    Does not own domain semantics (memory, conversation, security, agency, …).
+    """
+
+    def __init__(
+        self,
+        state: SandyState,
+        config: SandyConfig | None = None,
+        *,
+        security_service: Any | None = None,
+    ) -> None:
+        self.state = state
+        self.config = config or SandyConfig(data_dir=state.database_path.parent)
+        self.security_service = security_service
+        self.current_runtime: RuntimeInstance | None = None
+        self.last_recovery: RecoveryStatus | None = None
+        self.last_integrity: IntegrityReport | None = None
+        self.last_backup: BackupResult | None = None
+        self._initialized = False
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    def initialize(self) -> MigrationResult:
+        """Ensure infrastructure schema exists and is migrated. Domain tables are separate."""
+        self.state.initialize()
+        self._ensure_infrastructure_schema()
+        result = self.migrate()
+        if not result.success:
+            raise PersistenceError(
+                f"Schema migration failed: {result.error or 'unknown error'}"
+            )
+        self._ensure_local_node()
+        self._initialized = True
+        return result
+
+    def begin_runtime(self) -> RecoveryStatus:
+        """Mark a new runtime instance active; detect prior interrupted shutdown."""
+        if not self._initialized:
+            self.initialize()
+
+        integrity = self.check_integrity(require_domain_tables=False)
+        self.last_integrity = integrity
+
+        previous = self._latest_runtime()
+        previous_status = previous.status if previous else None
+        warnings: list[str] = []
+        errors: list[str] = []
+
+        recovery_status = "clean"
+        if previous is not None and previous.status == "active":
+            # Unexpected previous termination.
+            self.state.execute(
+                """
+                UPDATE runtime_instances
+                SET status=?, shutdown_at=?
+                WHERE runtime_id=?
+                """,
+                ("interrupted", _now(), previous.runtime_id),
+            )
+            self.record_event(
+                "runtime_interrupted",
+                {
+                    "previous_runtime_id": previous.runtime_id,
+                    "note": "Previous runtime did not record clean shutdown",
+                },
+                runtime_id=previous.runtime_id,
+            )
+            previous_status = "interrupted"
+            recovery_status = "interrupted"
+            warnings.append("Previous runtime terminated without clean shutdown")
+
+        if integrity.status == "failed":
+            recovery_status = "failed"
+            errors.extend(integrity.errors)
+        elif integrity.status == "degraded":
+            if recovery_status == "clean":
+                recovery_status = "degraded"
+            warnings.extend(integrity.warnings)
+
+        self.record_event("recovery_started", {"status": recovery_status})
+
+        runtime_id = f"runtime-{uuid4().hex}"
+        started = _now()
+        schema_version = self.get_schema_version()
+        self.state.execute(
+            """
+            INSERT INTO runtime_instances (
+                runtime_id, node_id, started_at, shutdown_at, status,
+                sandy_version, schema_version
+            ) VALUES (?, ?, ?, NULL, 'active', ?, ?)
+            """,
+            (
+                runtime_id,
+                LOCAL_NODE_ID,
+                started,
+                SANDY_SOFTWARE_VERSION,
+                schema_version,
+            ),
+        )
+        self.current_runtime = RuntimeInstance(
+            runtime_id=runtime_id,
+            node_id=LOCAL_NODE_ID,
+            started_at=started,
+            shutdown_at=None,
+            status="active",
+            sandy_version=SANDY_SOFTWARE_VERSION,
+            schema_version=schema_version,
+        )
+        self._touch_node()
+        self.state.set("last_successful_start", started)
+        self.state.set("active_runtime_id", runtime_id)
+        self.record_event(
+            "runtime_started",
+            {
+                "runtime_id": runtime_id,
+                "schema_version": schema_version,
+                "sandy_version": SANDY_SOFTWARE_VERSION,
+            },
+            runtime_id=runtime_id,
+        )
+
+        if recovery_status == "interrupted" and integrity.status == "healthy":
+            recovery_status = "recovered"
+
+        self.last_recovery = RecoveryStatus(
+            status=recovery_status,
+            previous_runtime_id=previous.runtime_id if previous else None,
+            current_runtime_id=runtime_id,
+            previous_runtime_status=previous_status,
+            database_integrity=integrity.status,
+            schema_status=(
+                "current"
+                if schema_version == REQUIRED_SCHEMA_VERSION
+                else "mismatch"
+            ),
+            migration_status="applied",
+            backup_status=self._backup_status_summary(),
+            warnings=warnings,
+            errors=errors,
+        )
+        self.record_event(
+            "recovery_completed" if recovery_status != "failed" else "recovery_failed",
+            self.last_recovery.to_dict(),
+            runtime_id=runtime_id,
+        )
+        if recovery_status == "failed":
+            raise PersistenceError(
+                "Persistence recovery failed integrity checks: "
+                + "; ".join(errors or ["unknown"])
+            )
+        return self.last_recovery
+
+    def end_runtime(self, *, clean: bool = True) -> None:
+        if self.current_runtime is None:
+            return
+        status = "clean_shutdown" if clean else "interrupted"
+        shutdown_at = _now()
+        self.state.execute(
+            """
+            UPDATE runtime_instances
+            SET status=?, shutdown_at=?
+            WHERE runtime_id=?
+            """,
+            (status, shutdown_at, self.current_runtime.runtime_id),
+        )
+        self.state.set("last_successful_shutdown", shutdown_at)
+        self.state.set("active_runtime_id", "")
+        self.record_event(
+            "runtime_shutdown",
+            {"clean": clean, "status": status},
+            runtime_id=self.current_runtime.runtime_id,
+        )
+        self.current_runtime = RuntimeInstance(
+            runtime_id=self.current_runtime.runtime_id,
+            node_id=self.current_runtime.node_id,
+            started_at=self.current_runtime.started_at,
+            shutdown_at=shutdown_at,
+            status=status,
+            sandy_version=self.current_runtime.sandy_version,
+            schema_version=self.current_runtime.schema_version,
+        )
+
+    # ------------------------------------------------------------------
+    # Schema / migrations
+    # ------------------------------------------------------------------
+
+    def get_schema_version(self) -> int:
+        row = self.state.fetch_one("SELECT MAX(version) FROM schema_migrations")
+        if row is None or row[0] is None:
+            stored = self.state.get("schema_version")
+            return int(stored) if stored and stored.isdigit() else 0
+        return int(row[0])
+
+    def migrate(self) -> MigrationResult:
+        from_version = self.get_schema_version()
+        current = from_version
+        applied: list[str] = []
+        self.record_event(
+            "migration_started",
+            {"from_version": current, "required": REQUIRED_SCHEMA_VERSION},
+        )
+        try:
+            for version, name, fn in self._migrations():
+                if version <= current:
+                    continue
+                with self.state.transaction() as tx:
+                    fn(tx)
+                    tx.execute(
+                        """
+                        INSERT INTO schema_migrations (version, name, applied_at)
+                        VALUES (?, ?, ?)
+                        """,
+                        (version, name, _now()),
+                    )
+                    tx.execute(
+                        """
+                        INSERT INTO system_state (key, value) VALUES ('schema_version', ?)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                        """,
+                        (str(version),),
+                    )
+                applied.append(f"{version}:{name}")
+                current = version
+            self.record_event(
+                "migration_completed",
+                {"to_version": current, "applied": applied},
+            )
+            return MigrationResult(
+                success=True,
+                from_version=from_version,
+                to_version=current,
+                applied=applied,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.record_event(
+                "migration_failed",
+                {"error": type(exc).__name__, "detail": str(exc)[:200]},
+            )
+            return MigrationResult(
+                success=False,
+                from_version=from_version,
+                to_version=REQUIRED_SCHEMA_VERSION,
+                applied=applied,
+                error=str(exc)[:500],
+            )
+
+    def _migrations(self) -> list[tuple[int, str, Any]]:
+        return [
+            (1, "infrastructure_foundation", self._migration_001_infrastructure),
+        ]
+
+    def _ensure_infrastructure_schema(self) -> None:
+        # Minimal tables needed before migrate() can record versions.
+        self.state.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )
+            """
+        )
+
+    def _migration_001_infrastructure(self, tx: Any) -> None:
+        tx.execute(
+            """
+            CREATE TABLE IF NOT EXISTS runtime_instances (
+                runtime_id TEXT PRIMARY KEY,
+                node_id TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                shutdown_at TEXT,
+                status TEXT NOT NULL,
+                sandy_version TEXT NOT NULL,
+                schema_version INTEGER NOT NULL
+            )
+            """
+        )
+        tx.execute(
+            """
+            CREATE TABLE IF NOT EXISTS infrastructure_nodes (
+                node_id TEXT PRIMARY KEY,
+                node_type TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )
+            """
+        )
+        tx.execute(
+            """
+            CREATE TABLE IF NOT EXISTS infrastructure_events (
+                event_id TEXT PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                runtime_id TEXT,
+                details TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        tx.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_infrastructure_events_created
+            ON infrastructure_events (created_at)
+            """
+        )
+        tx.execute(
+            """
+            CREATE TABLE IF NOT EXISTS backup_records (
+                backup_id TEXT PRIMARY KEY,
+                backup_path TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                schema_version INTEGER NOT NULL,
+                sandy_version TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                validated INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                identity_id TEXT
+            )
+            """
+        )
+
+    # ------------------------------------------------------------------
+    # Integrity / health
+    # ------------------------------------------------------------------
+
+    def check_integrity(
+        self, *, require_domain_tables: bool = True
+    ) -> IntegrityReport:
+        checks: dict[str, str] = {}
+        errors: list[str] = []
+        warnings: list[str] = []
+        schema_version: int | None = None
+        path = str(self.state.database_path)
+
+        if not self.state.database_path.exists():
+            return IntegrityReport(
+                status="failed",
+                database_path=path,
+                schema_version=None,
+                required_schema_version=REQUIRED_SCHEMA_VERSION,
+                checks={"database_exists": "failed"},
+                errors=["Database file does not exist"],
+            )
+
+        try:
+            with self.state._connect() as connection:
+                row = connection.execute("PRAGMA integrity_check").fetchone()
+                if row is None or row[0] != "ok":
+                    checks["sqlite_integrity"] = "failed"
+                    errors.append(f"SQLite integrity_check failed: {row}")
+                else:
+                    checks["sqlite_integrity"] = "ok"
+
+                fk = connection.execute("PRAGMA foreign_key_check").fetchall()
+                if fk:
+                    checks["foreign_keys"] = "failed"
+                    errors.append(f"Foreign key violations: {len(fk)}")
+                else:
+                    checks["foreign_keys"] = "ok"
+
+                tables = {
+                    r[0]
+                    for r in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                missing_infra = sorted(INFRASTRUCTURE_TABLES - tables)
+                if missing_infra:
+                    # Before first migrate, schema_migrations may exist alone.
+                    if "schema_migrations" in tables and not (
+                        INFRASTRUCTURE_TABLES - {"schema_migrations"}
+                    ).issubset(tables):
+                        checks["infrastructure_tables"] = "pending"
+                        warnings.append(
+                            "Infrastructure tables incomplete before migration"
+                        )
+                    else:
+                        checks["infrastructure_tables"] = "failed"
+                        errors.append(
+                            "Missing infrastructure tables: "
+                            + ", ".join(missing_infra)
+                        )
+                else:
+                    checks["infrastructure_tables"] = "ok"
+
+                if require_domain_tables:
+                    # Only warn for missing domain tables — fresh DB before domain init.
+                    missing_domain = sorted(CORE_DOMAIN_TABLES - tables)
+                    if missing_domain:
+                        checks["domain_tables"] = "incomplete"
+                        warnings.append(
+                            "Domain tables not yet initialized: "
+                            + ", ".join(missing_domain[:8])
+                            + ("…" if len(missing_domain) > 8 else "")
+                        )
+                    else:
+                        checks["domain_tables"] = "ok"
+
+                version_row = connection.execute(
+                    "SELECT MAX(version) FROM schema_migrations"
+                ).fetchone()
+                if version_row and version_row[0] is not None:
+                    schema_version = int(version_row[0])
+                else:
+                    schema_version = 0
+                if schema_version != REQUIRED_SCHEMA_VERSION:
+                    checks["schema_version"] = "mismatch"
+                    if schema_version > REQUIRED_SCHEMA_VERSION:
+                        errors.append(
+                            f"Schema version {schema_version} newer than "
+                            f"required {REQUIRED_SCHEMA_VERSION}"
+                        )
+                    else:
+                        warnings.append(
+                            f"Schema version {schema_version} behind "
+                            f"required {REQUIRED_SCHEMA_VERSION}"
+                        )
+                else:
+                    checks["schema_version"] = "ok"
+
+                fk_on = connection.execute("PRAGMA foreign_keys").fetchone()
+                checks["foreign_keys_pragma"] = (
+                    "ok" if fk_on and fk_on[0] == 1 else "failed"
+                )
+                if not fk_on or fk_on[0] != 1:
+                    errors.append("foreign_keys pragma is not enabled")
+        except sqlite3.Error as exc:
+            return IntegrityReport(
+                status="failed",
+                database_path=path,
+                schema_version=schema_version,
+                required_schema_version=REQUIRED_SCHEMA_VERSION,
+                checks={"database_open": "failed"},
+                errors=[f"Cannot open/query database: {type(exc).__name__}"],
+            )
+
+        if errors:
+            status = "failed"
+        elif warnings:
+            status = "degraded"
+        else:
+            status = "healthy"
+
+        report = IntegrityReport(
+            status=status,
+            database_path=path,
+            schema_version=schema_version,
+            required_schema_version=REQUIRED_SCHEMA_VERSION,
+            checks=checks,
+            errors=errors,
+            warnings=warnings,
+        )
+        self.record_event(
+            "integrity_check",
+            {
+                "status": status,
+                "errors": len(errors),
+                "warnings": len(warnings),
+            },
+        )
+        self.last_integrity = report
+        return report
+
+    def health(self) -> InfrastructureHealth:
+        integrity = self.last_integrity or self.check_integrity(
+            require_domain_tables=True
+        )
+        node = self.get_local_node()
+        recovery = self.last_recovery
+        return InfrastructureHealth(
+            database_status=integrity.status,
+            schema_version=self.get_schema_version(),
+            required_schema_version=REQUIRED_SCHEMA_VERSION,
+            sandy_version=SANDY_SOFTWARE_VERSION,
+            runtime_instance=(
+                self.current_runtime.to_dict() if self.current_runtime else None
+            ),
+            previous_runtime_status=(
+                recovery.previous_runtime_status if recovery else None
+            ),
+            migration_status=(
+                "current"
+                if self.get_schema_version() == REQUIRED_SCHEMA_VERSION
+                else "pending"
+            ),
+            backup_status=self._backup_status_summary(),
+            integrity_status=integrity.status,
+            persistence_path=str(self.state.database_path),
+            node=node.to_dict() if node else None,
+            recovery=recovery.to_dict() if recovery else None,
+            notes=[
+                "Phase 1 is single-machine local persistence.",
+                "Distributed execution is deferred.",
+                "Identity ≠ runtime ≠ node.",
+            ],
+        )
+
+    def context_slice(self) -> dict[str, Any]:
+        health = self.health()
+        return {
+            "infrastructure_status": health.database_status,
+            "runtime_status": (
+                self.current_runtime.status if self.current_runtime else None
+            ),
+            "persistence_status": health.integrity_status,
+            "recovery_status": (
+                self.last_recovery.status if self.last_recovery else None
+            ),
+            "schema_version": health.schema_version,
+            "node_id": LOCAL_NODE_ID,
+            "note": "Infrastructure metadata only; does not alter goals/permissions.",
+        }
+
+    # ------------------------------------------------------------------
+    # Backup / restore / export
+    # ------------------------------------------------------------------
+
+    def create_backup(
+        self,
+        destination: Path | str | None = None,
+        *,
+        actor_principal_id: str | None = None,
+    ) -> BackupResult:
+        self._authorize_export(actor_principal_id)
+        backup_id = f"backup-{uuid4().hex}"
+        created_at = _now()
+        dest_root = Path(destination) if destination else (
+            self.config.data_dir / "backups" / backup_id
+        )
+        dest_root = Path(dest_root)
+        self.record_event(
+            "backup_started",
+            {"backup_id": backup_id, "destination": str(dest_root)},
+        )
+        try:
+            dest_root.mkdir(parents=True, exist_ok=True)
+            db_path = dest_root / "sandy.db"
+            self._sqlite_backup_to(db_path)
+
+            # Validate before claiming success.
+            validation = self.validate_backup(dest_root)
+            if not validation["valid"]:
+                self.record_event(
+                    "backup_failed",
+                    {"backup_id": backup_id, "reason": validation.get("reason")},
+                )
+                return BackupResult(
+                    success=False,
+                    status="backup_failed",
+                    backup_id=backup_id,
+                    backup_path=str(dest_root),
+                    manifest_path=None,
+                    schema_version=None,
+                    checksum=None,
+                    validated=False,
+                    error=validation.get("reason"),
+                    created_at=created_at,
+                )
+
+            checksum = _sha256_file(db_path)
+            identity_id = self.state.get("identity_id")
+            schema_version = self.get_schema_version()
+            manifest = {
+                "backup_id": backup_id,
+                "created_at": created_at,
+                "schema_version": schema_version,
+                "sandy_version": SANDY_SOFTWARE_VERSION,
+                "identity_id": identity_id,
+                "database_filename": "sandy.db",
+                "checksum_sha256": checksum,
+                "node_id": LOCAL_NODE_ID,
+                "validated": True,
+                # Explicitly no secrets in metadata.
+            }
+            manifest_path = dest_root / "manifest.json"
+            manifest_path.write_text(
+                json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            self.state.execute(
+                """
+                INSERT INTO backup_records (
+                    backup_id, backup_path, created_at, schema_version,
+                    sandy_version, checksum, validated, status, identity_id
+                ) VALUES (?, ?, ?, ?, ?, ?, 1, 'backup_validated', ?)
+                """,
+                (
+                    backup_id,
+                    str(dest_root),
+                    created_at,
+                    schema_version,
+                    SANDY_SOFTWARE_VERSION,
+                    checksum,
+                    identity_id,
+                ),
+            )
+            result = BackupResult(
+                success=True,
+                status="backup_validated",
+                backup_id=backup_id,
+                backup_path=str(dest_root),
+                manifest_path=str(manifest_path),
+                schema_version=schema_version,
+                checksum=checksum,
+                validated=True,
+                created_at=created_at,
+            )
+            self.last_backup = result
+            self.record_event("backup_completed", result.to_dict())
+            self.record_event("backup_validated", {"backup_id": backup_id})
+            return result
+        except Exception as exc:  # noqa: BLE001
+            self.record_event(
+                "backup_failed",
+                {"backup_id": backup_id, "error": type(exc).__name__},
+            )
+            result = BackupResult(
+                success=False,
+                status="backup_failed",
+                backup_id=backup_id,
+                backup_path=str(dest_root) if dest_root else None,
+                manifest_path=None,
+                schema_version=None,
+                checksum=None,
+                validated=False,
+                error=str(exc)[:500],
+                created_at=created_at,
+            )
+            self.last_backup = result
+            return result
+
+    def validate_backup(self, backup_path: Path | str) -> dict[str, Any]:
+        root = Path(backup_path)
+        db_path = root / "sandy.db" if root.is_dir() else root
+        if root.is_dir() and not db_path.exists():
+            return {"valid": False, "reason": "Backup database file missing"}
+        if not db_path.exists():
+            return {"valid": False, "reason": "Backup path does not exist"}
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                conn.execute("PRAGMA foreign_keys = ON")
+                integrity = conn.execute("PRAGMA integrity_check").fetchone()
+                if integrity is None or integrity[0] != "ok":
+                    return {
+                        "valid": False,
+                        "reason": f"Backup integrity_check failed: {integrity}",
+                    }
+                tables = {
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                if "system_state" not in tables:
+                    return {"valid": False, "reason": "Missing system_state table"}
+                version = 0
+                if "schema_migrations" in tables:
+                    row = conn.execute(
+                        "SELECT MAX(version) FROM schema_migrations"
+                    ).fetchone()
+                    if row and row[0] is not None:
+                        version = int(row[0])
+                if version > REQUIRED_SCHEMA_VERSION:
+                    return {
+                        "valid": False,
+                        "reason": f"Backup schema {version} newer than runtime",
+                    }
+                # Soft check: identity key may exist.
+                identity = conn.execute(
+                    "SELECT value FROM system_state WHERE key='identity_id'"
+                ).fetchone()
+                return {
+                    "valid": True,
+                    "schema_version": version,
+                    "identity_id": identity[0] if identity else None,
+                    "tables": len(tables),
+                }
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            return {
+                "valid": False,
+                "reason": f"Cannot open backup: {type(exc).__name__}: {exc}",
+            }
+
+    def restore_backup(
+        self,
+        backup_path: Path | str,
+        *,
+        target_database: Path | str | None = None,
+        actor_principal_id: str | None = None,
+        replace_live: bool = False,
+    ) -> RestoreResult:
+        """
+        Restore foundation.
+
+        Default: restore into an alternate target path (safe).
+        replace_live=True: replace live DB only after validation + safety backup.
+        Never silently destroys the working database on failure.
+        """
+        self._authorize_export(actor_principal_id)
+        source = Path(backup_path)
+        self.record_event(
+            "restore_started",
+            {"source": str(source), "replace_live": replace_live},
+        )
+        validation = self.validate_backup(source)
+        if not validation.get("valid"):
+            self.record_event(
+                "restore_failed",
+                {"reason": validation.get("reason")},
+            )
+            return RestoreResult(
+                success=False,
+                status="restore_failed",
+                source_backup=str(source),
+                target_database=None,
+                safety_backup=None,
+                error=str(validation.get("reason")),
+            )
+
+        source_db = source / "sandy.db" if source.is_dir() else source
+        safety_path: Path | None = None
+        try:
+            if replace_live:
+                live = self.state.database_path
+                safety_dir = (
+                    self.config.data_dir
+                    / "backups"
+                    / f"safety-before-restore-{uuid4().hex}"
+                )
+                safety = self.create_backup(
+                    safety_dir, actor_principal_id=actor_principal_id
+                )
+                if not safety.success:
+                    raise PersistenceError(
+                        f"Safety backup failed: {safety.error}"
+                    )
+                safety_path = Path(safety.backup_path) if safety.backup_path else None
+                # Copy to temp then replace.
+                temp_path = live.with_suffix(".restore-tmp")
+                if temp_path.exists():
+                    temp_path.unlink()
+                shutil.copy2(source_db, temp_path)
+                # Re-validate temp
+                recheck = self.validate_backup(temp_path)
+                if not recheck.get("valid"):
+                    temp_path.unlink(missing_ok=True)
+                    raise PersistenceError(
+                        f"Restored temp invalid: {recheck.get('reason')}"
+                    )
+                aside = live.with_name(live.name + f".aside-{uuid4().hex}")
+                live.rename(aside)
+                try:
+                    temp_path.rename(live)
+                    aside.unlink(missing_ok=True)
+                except Exception:
+                    # Roll back live database.
+                    if not live.exists() and aside.exists():
+                        aside.rename(live)
+                    temp_path.unlink(missing_ok=True)
+                    raise
+                target = live
+            else:
+                target = Path(target_database) if target_database else (
+                    self.config.data_dir
+                    / "restored"
+                    / f"sandy-restored-{uuid4().hex}.db"
+                )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source_db, target)
+                recheck = self.validate_backup(target)
+                if not recheck.get("valid"):
+                    target.unlink(missing_ok=True)
+                    raise PersistenceError(
+                        f"Restored copy invalid: {recheck.get('reason')}"
+                    )
+
+            result = RestoreResult(
+                success=True,
+                status="restore_completed",
+                source_backup=str(source),
+                target_database=str(target),
+                safety_backup=str(safety_path) if safety_path else None,
+            )
+            self.record_event("restore_completed", result.to_dict())
+            return result
+        except Exception as exc:  # noqa: BLE001
+            self.record_event(
+                "restore_failed",
+                {"error": type(exc).__name__, "detail": str(exc)[:200]},
+            )
+            return RestoreResult(
+                success=False,
+                status="restore_failed",
+                source_backup=str(source),
+                target_database=None,
+                safety_backup=str(safety_path) if safety_path else None,
+                error=str(exc)[:500],
+            )
+
+    def export_state(
+        self,
+        destination: Path | str | None = None,
+        *,
+        actor_principal_id: str | None = None,
+    ) -> BackupResult:
+        """Authorized portable export = validated backup package."""
+        return self.create_backup(
+            destination, actor_principal_id=actor_principal_id
+        )
+
+    def inspect_backup(self, backup_path: Path | str) -> dict[str, Any]:
+        root = Path(backup_path)
+        validation = self.validate_backup(root)
+        manifest = None
+        if root.is_dir() and (root / "manifest.json").exists():
+            manifest = json.loads(
+                (root / "manifest.json").read_text(encoding="utf-8")
+            )
+            # Strip any accidental secret-like keys.
+            for key in list(manifest.keys()):
+                if "secret" in key.lower() or "password" in key.lower():
+                    manifest[key] = "[REDACTED]"
+        return {
+            "validation": validation,
+            "manifest": manifest,
+            "note": "Full privileged-state sanitization on import is Phase 2.",
+        }
+
+    # ------------------------------------------------------------------
+    # Node / events / helpers
+    # ------------------------------------------------------------------
+
+    def get_local_node(self) -> InfrastructureNode | None:
+        row = self.state.fetch_one(
+            """
+            SELECT node_id, node_type, status, created_at, last_seen_at
+            FROM infrastructure_nodes WHERE node_id=?
+            """,
+            (LOCAL_NODE_ID,),
+        )
+        if row is None:
+            return None
+        return InfrastructureNode(
+            node_id=row[0],
+            node_type=row[1],
+            status=row[2],
+            created_at=row[3],
+            last_seen_at=row[4],
+        )
+
+    def record_event(
+        self,
+        event_type: str,
+        details: dict[str, Any] | None = None,
+        *,
+        runtime_id: str | None = None,
+    ) -> None:
+        if event_type not in INFRASTRUCTURE_EVENT_TYPES:
+            # Soft-allow unknown for forward compatibility but store as-is only if known.
+            return
+        if not self._table_exists("infrastructure_events"):
+            return
+        event_id = f"ievt-{uuid4().hex}"
+        rid = runtime_id or (
+            self.current_runtime.runtime_id if self.current_runtime else None
+        )
+        try:
+            self.state.execute(
+                """
+                INSERT INTO infrastructure_events (
+                    event_id, event_type, runtime_id, details, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    event_id,
+                    event_type,
+                    rid,
+                    json.dumps(details or {}, sort_keys=True),
+                    _now(),
+                ),
+            )
+        except Exception:  # noqa: BLE001
+            # Infrastructure events must not crash domain operations during early init.
+            pass
+
+    def list_events(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        if not self._table_exists("infrastructure_events"):
+            return []
+        rows = self.state.fetch_all(
+            """
+            SELECT event_id, event_type, runtime_id, details, created_at
+            FROM infrastructure_events
+            ORDER BY created_at DESC, event_id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        return [
+            {
+                "event_id": row[0],
+                "event_type": row[1],
+                "runtime_id": row[2],
+                "details": json.loads(row[3] or "{}"),
+                "created_at": row[4],
+            }
+            for row in rows
+        ]
+
+    def _ensure_local_node(self) -> InfrastructureNode:
+        existing = self.get_local_node()
+        if existing is not None:
+            self._touch_node()
+            return existing
+        now = _now()
+        self.state.execute(
+            """
+            INSERT INTO infrastructure_nodes (
+                node_id, node_type, status, created_at, last_seen_at
+            ) VALUES (?, ?, 'active', ?, ?)
+            """,
+            (LOCAL_NODE_ID, LOCAL_NODE_TYPE, now, now),
+        )
+        node = self.get_local_node()
+        assert node is not None
+        return node
+
+    def _touch_node(self) -> None:
+        if not self._table_exists("infrastructure_nodes"):
+            return
+        self.state.execute(
+            """
+            UPDATE infrastructure_nodes SET last_seen_at=? WHERE node_id=?
+            """,
+            (_now(), LOCAL_NODE_ID),
+        )
+
+    def _latest_runtime(self) -> RuntimeInstance | None:
+        if not self._table_exists("runtime_instances"):
+            return None
+        row = self.state.fetch_one(
+            """
+            SELECT runtime_id, node_id, started_at, shutdown_at, status,
+                   sandy_version, schema_version
+            FROM runtime_instances
+            ORDER BY started_at DESC, runtime_id DESC
+            LIMIT 1
+            """
+        )
+        if row is None:
+            return None
+        return RuntimeInstance(
+            runtime_id=row[0],
+            node_id=row[1],
+            started_at=row[2],
+            shutdown_at=row[3],
+            status=row[4],
+            sandy_version=row[5],
+            schema_version=int(row[6]),
+        )
+
+    def _table_exists(self, name: str) -> bool:
+        row = self.state.fetch_one(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (name,),
+        )
+        return row is not None
+
+    def _backup_status_summary(self) -> str:
+        if not self._table_exists("backup_records"):
+            return "none"
+        row = self.state.fetch_one(
+            """
+            SELECT status FROM backup_records
+            ORDER BY created_at DESC LIMIT 1
+            """
+        )
+        return row[0] if row else "none"
+
+    def _sqlite_backup_to(self, destination: Path) -> None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        source = self.state._connect()
+        try:
+            dest = sqlite3.connect(destination)
+            try:
+                source.backup(dest)
+                dest.commit()
+            finally:
+                dest.close()
+        finally:
+            source.close()
+
+    def _authorize_export(self, actor_principal_id: str | None) -> None:
+        if self.security_service is None:
+            return
+        actor = actor_principal_id or "system-primary"
+        decision = self.security_service.authorize(actor, "export", "database")
+        if not decision.allowed:
+            raise PersistenceError(decision.reason)

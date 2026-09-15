@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+import atexit
+
 from .agency import AgencyService
 from .agents import AgentService
 from .config import SandyConfig, get_config
@@ -12,6 +16,7 @@ from .learning import LearningService
 from .memory import MemoryStore
 from .model import MockModel, ModelInterface
 from .perception import PerceptionService
+from .persistence import PersistenceService, RecoveryStatus
 from .personality import PersonalityService
 from .planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from .reasoning import ReasoningEngine, ReasoningStore
@@ -44,6 +49,7 @@ class SandyKernel:
         interfaces: InterfaceService,
         interaction: InteractionService,
         security: SecurityService,
+        persistence: PersistenceService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -82,9 +88,15 @@ class SandyKernel:
         self.interaction_service = interaction
         self.security = security
         self.security_service = security
+        self.persistence = persistence
+        self.infrastructure = persistence
+        self._started = False
+        self._shutdown_done = False
 
     def start(self) -> None:
+        # Persistence foundation already initialized in create_kernel.
         self.state.initialize()
+        self.persistence.initialize()
         self.security.initialize()
         self.memory.initialize()
         self.knowledge.initialize()
@@ -100,11 +112,22 @@ class SandyKernel:
         self.context.initialize()
         self.reasoning_store.initialize()
 
+        # Full integrity after domain schemas exist.
+        integrity = self.persistence.check_integrity(require_domain_tables=True)
+        if integrity.status == "failed":
+            raise RuntimeError(
+                "Database integrity failed at startup: "
+                + "; ".join(integrity.errors)
+            )
+
         print(f"{self.identity.name} is starting...")
         print(f"Identity ID: {self.identity.identity_id}")
         print(f"Version: {self.identity.version}")
         print(f"Environment: {self.config.environment}")
         print(f"Data directory: {self.config.data_dir}")
+        if self.persistence.current_runtime is not None:
+            print(f"Runtime ID: {self.persistence.current_runtime.runtime_id}")
+        print(f"Schema version: {self.persistence.get_schema_version()}")
 
         startup_memory_id = f"startup-{self.identity.identity_id}"
 
@@ -114,13 +137,23 @@ class SandyKernel:
                 memory_type="system",
                 content="Sandy started successfully.",
             )
+        self._started = True
+
+    def shutdown(self) -> None:
+        if self._shutdown_done:
+            return
+        self.persistence.end_runtime(clean=True)
+        self._shutdown_done = True
+
+    def health(self) -> dict:
+        return self.persistence.health().to_dict()
 
 
 def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel including security control plane."""
+    """Build a fully wired Sandy kernel with persistence foundation first."""
     if config is None:
         config = get_config()
 
@@ -128,10 +161,18 @@ def create_kernel(
     state = SandyState(database_path)
     state.initialize()
 
+    # Persistence before domain layers.
+    persistence = PersistenceService(state, config)
+    persistence.initialize()
+
     identity = load_or_create_identity(state)
 
     security = SecurityService(state)
     security.initialize()
+    persistence.security_service = security
+
+    recovery: RecoveryStatus = persistence.begin_runtime()
+    _ = recovery  # available via persistence.last_recovery
 
     memory = MemoryStore(state)
     memory.initialize()
@@ -252,6 +293,7 @@ def create_kernel(
         learning_service=learning,
         interface_service=interfaces,
         perception_service=perception,
+        persistence_service=persistence,
     )
     context.initialize()
 
@@ -275,12 +317,14 @@ def create_kernel(
         interfaces=interfaces,
         interaction=interaction,
         security=security,
+        persistence=persistence,
     )
 
 
 def main() -> None:
     sandy = create_kernel()
     sandy.start()
+    atexit.register(sandy.shutdown)
 
 
 if __name__ == "__main__":

@@ -1425,6 +1425,7 @@ class AgencyService:
         max_action_attempts: int = 1,
         recent_action_limit: int = 5,
         register_default_test_capabilities: bool = True,
+        security_service: Any | None = None,
     ) -> None:
         self.state = state
         self.capabilities = CapabilityStore(state)
@@ -1441,6 +1442,7 @@ class AgencyService:
             TEST_FAIL_CAPABILITY_ID: FailExecutor(),
         }
         self._register_defaults = register_default_test_capabilities
+        self.security_service = security_service
 
     def initialize(self) -> None:
         self.capabilities.initialize()
@@ -1967,6 +1969,28 @@ class AgencyService:
         self.store.add_event(action_id, "permission_checked", permission.to_dict())
         if not permission.allowed:
             raise AgencyError(permission.reason)
+
+        # Security control plane recheck immediately before execution.
+        if self.security_service is not None:
+            capability = self.capabilities.get_capability(action.capability_id)
+            principal_id = self.security_service.resolve_principal_from_requested_by(
+                action.requested_by
+            )
+            approvals = self.store.list_approvals(action_id)
+            latest_approval = approvals[-1] if approvals else None
+            security_decision = self.security_service.authorize_action_execution(
+                principal_id=principal_id,
+                action_id=action.action_id,
+                capability_id=action.capability_id,
+                capability_enabled=bool(capability.enabled) if capability else False,
+                approval_required=action.approval_required,
+                approval_status=action.approval_status,
+                approval_action_id=(
+                    latest_approval.action_id if latest_approval else None
+                ),
+            )
+            if not security_decision.allowed:
+                raise AgencyError(security_decision.reason)
 
         # Transition to executing.
         if action.status == "proposed":

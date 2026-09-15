@@ -39,6 +39,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+PRIVILEGE_METADATA_KEYS = frozenset(
+    {
+        "principal_type",
+        "trust_level",
+        "principal_id",
+        "role",
+        "is_system",
+        "permissions",
+        "approval",
+    }
+)
+
+
 def _safe_metadata(metadata: dict[str, str] | None) -> dict[str, str]:
     if metadata is None:
         return {}
@@ -48,6 +61,9 @@ def _safe_metadata(metadata: dict[str, str] | None) -> dict[str, str]:
     for key, value in metadata.items():
         if not isinstance(key, str) or not isinstance(value, str):
             raise InterfaceError("metadata keys and values must be strings")
+        # External metadata cannot redefine authorization identity.
+        if key in PRIVILEGE_METADATA_KEYS:
+            continue
         cleaned[key] = value
     return cleaned
 
@@ -630,12 +646,14 @@ class InteractionService:
         *,
         input_adapter: TextInputAdapter | None = None,
         output_adapter: TextOutputAdapter | None = None,
+        security_service: Any | None = None,
     ) -> None:
         self.interfaces = interfaces
         self.perception = perception
         self.conversation = conversation
         self.input_adapter = input_adapter or TextInputAdapter()
         self.output_adapter = output_adapter or TextOutputAdapter()
+        self.security_service = security_service
 
     def handle_text(
         self,
@@ -648,6 +666,17 @@ class InteractionService:
         metadata: dict[str, str] | None = None,
         deliver: bool = True,
     ) -> InteractionResult:
+        # Treat external metadata as untrusted; strip privilege claims.
+        if self.security_service is not None and metadata:
+            ignored = self.security_service.ignore_external_claims(dict(metadata))
+            if ignored:
+                self.security_service.record_event(
+                    "security_violation",
+                    reason="Ignored external privilege claims in interface metadata",
+                    decision="ignored",
+                    correlation_id=None,
+                )
+        metadata = _safe_metadata(metadata)
         interface_id = interface_id or self.interfaces.default_interface_id
         interface = self.interfaces.get_interface(interface_id)
         if interface is None:

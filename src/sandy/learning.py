@@ -511,6 +511,7 @@ class LearningService:
         learning_enabled: bool = True,
         recent_experience_limit: int = 5,
         recent_learning_signal_limit: int = 5,
+        security_service: Any | None = None,
     ) -> None:
         self.state = state
         self.memory = memory
@@ -519,6 +520,7 @@ class LearningService:
         self.learning_enabled = learning_enabled
         self.recent_experience_limit = max(1, recent_experience_limit)
         self.recent_learning_signal_limit = max(1, recent_learning_signal_limit)
+        self.security_service = security_service
 
     def initialize(self) -> None:
         self.experiences.initialize()
@@ -574,6 +576,7 @@ class LearningService:
         learning_signal_id: str,
         *,
         target: str | None = None,
+        principal_id: str | None = None,
     ) -> LearningSignal:
         """Explicit application only. Does not execute actions or change permissions."""
         signal = self._require_signal(learning_signal_id)
@@ -584,8 +587,48 @@ class LearningService:
         apply_target = target or signal.apply_target
         if apply_target is None:
             raise LearningError("apply_target is required")
+
+        # Learning must never mutate security / permissions / trust / policy.
+        blocked_targets = {
+            "security",
+            "permission",
+            "policy",
+            "principal",
+            "trust",
+            "capability_enable",
+            "approval",
+        }
+        if apply_target in blocked_targets or apply_target.startswith("security"):
+            if self.security_service is not None:
+                self.security_service.record_event(
+                    "learning_application_denied",
+                    reason="Learning cannot modify security state",
+                    principal_id=principal_id,
+                    resource="security",
+                    operation="apply_learning",
+                    decision="denied",
+                )
+            raise LearningError("Learning cannot modify security state")
+
         if apply_target not in APPLY_TARGETS:
             raise LearningError(f"Invalid apply_target: {apply_target}")
+
+        if self.security_service is not None:
+            actor = principal_id or "user-primary"
+            decision = self.security_service.authorize(
+                actor, "apply_learning", "learning_signal"
+            )
+            if not decision.allowed:
+                self.security_service.record_event(
+                    "learning_application_denied",
+                    reason=decision.reason,
+                    principal_id=actor,
+                    resource="learning_signal",
+                    operation="apply_learning",
+                    decision="denied",
+                )
+                raise LearningError(decision.reason)
+
         if apply_target in {"knowledge", "interaction_preference", "capability_metadata"}:
             # Phase 1: only memory apply is implemented through existing APIs.
             raise LearningError(

@@ -593,6 +593,7 @@ class AgentService:
         max_agent_delegation_depth: int = 1,
         max_agent_iterations: int = 3,
         recent_agent_task_limit: int = 5,
+        security_service: Any | None = None,
     ) -> None:
         self.state = state
         self.agency = agency
@@ -605,6 +606,7 @@ class AgentService:
             max(1, max_agent_iterations), MAX_ITERATIONS_HARD_CAP
         )
         self.recent_agent_task_limit = max(1, recent_agent_task_limit)
+        self.security_service = security_service
 
     def initialize(self) -> None:
         self.store.initialize()
@@ -612,7 +614,12 @@ class AgentService:
     def register_agent(self, *args: Any, **kwargs: Any) -> AgentDefinition:
         kwargs.setdefault("max_delegation_depth", self.max_agent_delegation_depth)
         kwargs.setdefault("max_iterations", self.max_agent_iterations)
-        return self.store.create_agent(*args, **kwargs)
+        agent = self.store.create_agent(*args, **kwargs)
+        if self.security_service is not None:
+            self.security_service.register_agent_principal(
+                agent.agent_id, list(agent.allowed_capability_ids)
+            )
+        return agent
 
     def get_agent(self, agent_id: str) -> AgentDefinition | None:
         return self.store.get_agent(agent_id)
@@ -692,6 +699,27 @@ class AgentService:
                 error = "Agent is not allowed to use this capability"
             else:
                 try:
+                    principal_id = f"agent:{agent.agent_id}"
+                    if self.security_service is not None:
+                        # Ensure agent principal exists with allowlist grants.
+                        self.security_service.register_agent_principal(
+                            agent.agent_id, list(agent.allowed_capability_ids)
+                        )
+                        decision = self.security_service.authorize(
+                            principal_id,
+                            "execute",
+                            f"capability:{capability_id}",
+                        )
+                        if not decision.allowed:
+                            self.security_service.record_event(
+                                "agent_authorization_denied",
+                                reason=decision.reason,
+                                principal_id=principal_id,
+                                resource=f"capability:{capability_id}",
+                                operation="execute",
+                                decision="denied",
+                            )
+                            raise AgentError(decision.reason)
                     validation = self.agency.check_capability_available(
                         str(capability_id)
                     )
@@ -741,6 +769,18 @@ class AgentService:
         if task.input.get("create_agent") or task.input.get("modify_permissions"):
             success = False
             error = "Agents cannot spawn agents or modify permissions"
+        if task.input.get("change_trust_level") or task.input.get("become_system"):
+            success = False
+            error = "Agents cannot escalate trust or become system"
+            if self.security_service is not None:
+                self.security_service.record_event(
+                    "agent_authorization_denied",
+                    reason=error,
+                    principal_id=f"agent:{agent.agent_id}",
+                    operation="change_trust",
+                    resource="principal",
+                    decision="denied",
+                )
 
         result = AgentTaskResult(
             agent_task_id=agent_task_id,

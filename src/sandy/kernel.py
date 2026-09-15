@@ -15,6 +15,7 @@ from .perception import PerceptionService
 from .personality import PersonalityService
 from .planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from .reasoning import ReasoningEngine, ReasoningStore
+from .security import SecurityService
 from .state import SandyState
 from .world import WorldStore
 
@@ -42,6 +43,7 @@ class SandyKernel:
         perception: PerceptionService,
         interfaces: InterfaceService,
         interaction: InteractionService,
+        security: SecurityService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -78,9 +80,12 @@ class SandyKernel:
         self.session_service = interfaces
         self.interaction = interaction
         self.interaction_service = interaction
+        self.security = security
+        self.security_service = security
 
     def start(self) -> None:
         self.state.initialize()
+        self.security.initialize()
         self.memory.initialize()
         self.knowledge.initialize()
         self.conversation.store.initialize()
@@ -115,7 +120,7 @@ def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel including text-first interface/perception."""
+    """Build a fully wired Sandy kernel including security control plane."""
     if config is None:
         config = get_config()
 
@@ -124,6 +129,9 @@ def create_kernel(
     state.initialize()
 
     identity = load_or_create_identity(state)
+
+    security = SecurityService(state)
+    security.initialize()
 
     memory = MemoryStore(state)
     memory.initialize()
@@ -185,6 +193,7 @@ def create_kernel(
         require_approval_for_medium_risk=config.require_approval_for_medium_risk,
         max_action_attempts=config.max_action_attempts,
         recent_action_limit=config.recent_action_limit,
+        security_service=security,
     )
     agency.initialize()
 
@@ -195,6 +204,7 @@ def create_kernel(
         max_agent_delegation_depth=config.max_agent_delegation_depth,
         max_agent_iterations=config.max_agent_iterations,
         recent_agent_task_limit=config.recent_agent_task_limit,
+        security_service=security,
     )
     agents.initialize()
 
@@ -204,6 +214,7 @@ def create_kernel(
         learning_enabled=config.learning_enabled,
         recent_experience_limit=config.recent_experience_limit,
         recent_learning_signal_limit=config.recent_learning_signal_limit,
+        security_service=security,
     )
     learning.initialize()
 
@@ -223,6 +234,7 @@ def create_kernel(
         interfaces=interfaces,
         perception=perception,
         conversation=conversation,
+        security_service=security,
     )
 
     world = WorldStore(state)
@@ -261,6 +273,7 @@ def create_kernel(
         perception=perception,
         interfaces=interfaces,
         interaction=interaction,
+        security=security,
     )
 
 

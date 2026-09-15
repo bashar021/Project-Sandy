@@ -21,6 +21,7 @@ from src.sandy.perception import PerceptionService
 from src.sandy.personality import PersonalityService
 from src.sandy.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from src.sandy.reasoning import ReasoningEngine, ReasoningStore
+from src.sandy.security import SecurityService
 from src.sandy.state import SandyState
 from src.sandy.world import WorldStore
 
@@ -46,6 +47,13 @@ def state(data_dir: Path) -> SandyState:
     database = SandyState(data_dir / "sandy.db")
     database.initialize()
     return database
+
+
+@pytest.fixture
+def security_service(state: SandyState) -> SecurityService:
+    service = SecurityService(state)
+    service.initialize()
+    return service
 
 
 @pytest.fixture
@@ -117,7 +125,9 @@ def planning_service(
 
 
 @pytest.fixture
-def agency_service(state: SandyState, config: SandyConfig) -> AgencyService:
+def agency_service(
+    state: SandyState, config: SandyConfig, security_service: SecurityService
+) -> AgencyService:
     service = AgencyService(
         state,
         agency_enabled=config.agency_enabled,
@@ -125,6 +135,7 @@ def agency_service(state: SandyState, config: SandyConfig) -> AgencyService:
         require_approval_for_medium_risk=config.require_approval_for_medium_risk,
         max_action_attempts=config.max_action_attempts,
         recent_action_limit=config.recent_action_limit,
+        security_service=security_service,
     )
     service.initialize()
     return service
@@ -135,6 +146,7 @@ def agent_service(
     state: SandyState,
     config: SandyConfig,
     agency_service: AgencyService,
+    security_service: SecurityService,
 ) -> AgentService:
     service = AgentService(
         state,
@@ -143,13 +155,16 @@ def agent_service(
         max_agent_delegation_depth=config.max_agent_delegation_depth,
         max_agent_iterations=config.max_agent_iterations,
         recent_agent_task_limit=config.recent_agent_task_limit,
+        security_service=security_service,
     )
     service.initialize()
     return service
 
 
 @pytest.fixture
-def learning_service(state: SandyState, config: SandyConfig) -> LearningService:
+def learning_service(
+    state: SandyState, config: SandyConfig, security_service: SecurityService
+) -> LearningService:
     memory = MemoryStore(state)
     memory.initialize()
     service = LearningService(
@@ -158,6 +173,7 @@ def learning_service(state: SandyState, config: SandyConfig) -> LearningService:
         learning_enabled=config.learning_enabled,
         recent_experience_limit=config.recent_experience_limit,
         recent_learning_signal_limit=config.recent_learning_signal_limit,
+        security_service=security_service,
     )
     service.initialize()
     return service
@@ -190,11 +206,13 @@ def interaction_service(
     interface_service: InterfaceService,
     perception_service: PerceptionService,
     conversation_service: ConversationService,
+    security_service: SecurityService,
 ) -> InteractionService:
     return InteractionService(
         interfaces=interface_service,
         perception=perception_service,
         conversation=conversation_service,
+        security_service=security_service,
     )
 
 

@@ -61,9 +61,10 @@ class KnowledgeStore:
                     knowledge_type,
                     subject,
                     content,
-                    created_at
+                    created_at,
+                    updated_at
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     knowledge.knowledge_id,
@@ -71,6 +72,7 @@ class KnowledgeStore:
                     knowledge.subject,
                     knowledge.content,
                     knowledge.created_at,
+                    knowledge.updated_at
                 ),
             )
 
@@ -84,7 +86,8 @@ class KnowledgeStore:
                 knowledge_type,
                 subject,
                 content,
-                created_at
+                created_at,
+                updated_at
             FROM knowledge
             WHERE knowledge_id = ?
             """,
@@ -100,6 +103,7 @@ class KnowledgeStore:
             subject=row[2],
             content=row[3],
             created_at=row[4],
+            updated_at=row[5]
         )
 
 
@@ -111,7 +115,8 @@ class KnowledgeStore:
                 knowledge_type,
                 subject,
                 content,
-                created_at
+                created_at,
+                updated_at
             FROM knowledge
             ORDER BY created_at ASC
             """
@@ -124,6 +129,7 @@ class KnowledgeStore:
                 subject=row[2],
                 content=row[3],
                 created_at=row[4],
+                updated_at=row[5],
             )
             for row in rows
         ]
@@ -148,6 +154,36 @@ class KnowledgeStore:
             WHERE knowledge_id = ?
             """,
             (knowledge_id,),
+        )
+
+        return True
+
+    def update(
+        self,
+        knowledge_id: str,
+        content: str,
+    ) -> bool:
+        row = self.state.fetch_one(
+            """
+            SELECT knowledge_id
+            FROM knowledge
+            WHERE knowledge_id = ?
+            """,
+            (knowledge_id,),
+        )
+
+        if row is None:
+            return False
+
+        updated_at = datetime.now(timezone.utc).isoformat()
+
+        self.state.execute(
+            """
+            UPDATE knowledge
+            SET content = ?, updated_at = ?
+            WHERE knowledge_id = ?
+            """,
+            (content, updated_at, knowledge_id),
         )
 
         return True

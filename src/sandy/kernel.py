@@ -1,4 +1,5 @@
 from .config import SandyConfig, get_config
+from .context import ContextService
 from .conversation import ConversationStore
 from .conversation_service import ConversationService
 from .identity import SandyIdentity, load_or_create_identity
@@ -6,6 +7,7 @@ from .knowledge import KnowledgeStore
 from .memory import MemoryStore
 from .model import MockModel, ModelInterface
 from .state import SandyState
+from .world import WorldStore
 
 
 class SandyKernel:
@@ -19,6 +21,7 @@ class SandyKernel:
         memory: MemoryStore,
         knowledge: KnowledgeStore,
         conversation: ConversationService,
+        context: ContextService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -26,12 +29,14 @@ class SandyKernel:
         self.memory = memory
         self.knowledge = knowledge
         self.conversation = conversation
+        self.context = context
 
     def start(self) -> None:
         self.state.initialize()
         self.memory.initialize()
         self.knowledge.initialize()
         self.conversation.store.initialize()
+        self.context.initialize()
 
         print(f"{self.identity.name} is starting...")
         print(f"Identity ID: {self.identity.identity_id}")
@@ -53,7 +58,7 @@ def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel with conversation support."""
+    """Build a fully wired Sandy kernel with conversation and context support."""
     if config is None:
         config = get_config()
 
@@ -81,6 +86,15 @@ def create_kernel(
         context_window=config.conversation_context_window,
     )
 
+    world = WorldStore(state)
+    context = ContextService(
+        world=world,
+        identity=identity,
+        conversation=conversation,
+        recent_events_limit=config.recent_events_limit,
+    )
+    context.initialize()
+
     return SandyKernel(
         config=config,
         identity=identity,
@@ -88,6 +102,7 @@ def create_kernel(
         memory=memory,
         knowledge=knowledge,
         conversation=conversation,
+        context=context,
     )
 
 

@@ -13,6 +13,9 @@ class SandyConfig:
     # Short-term conversation context: last N messages per conversation.
     conversation_context_window: int = 20
 
+    # How many recent events to include in context snapshots by default.
+    recent_events_limit: int = 5
+
 
 
 def get_config() -> SandyConfig:

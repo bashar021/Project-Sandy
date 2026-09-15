@@ -13,7 +13,7 @@ from src.sandy.state import SandyState
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_identity_memory_knowledge_and_conversation_coexist(kernel):
+def test_identity_memory_knowledge_conversation_and_context_coexist(kernel):
     kernel.start()
 
     assert kernel.identity.name == "Sandy"
@@ -51,6 +51,19 @@ def test_identity_memory_knowledge_and_conversation_coexist(kernel):
     history = kernel.conversation.get_history(conversation.conversation_id)
     assert any(message.content == "Hello from regression" for message in history)
     assert kernel.memory.recall("Hello from regression") is None
+
+    project = kernel.context.create_entity(
+        "project",
+        "Regression Project",
+        entity_id="entity-regression-project",
+    )
+    snapshot = kernel.context.build_context_snapshot(
+        conversation_id=conversation.conversation_id
+    )
+    assert project.entity_id in {
+        item.entity_id for item in snapshot.active_projects
+    }
+    assert kernel.context is not None
 
 
 def test_state_persistence_across_reload(data_dir: Path):
@@ -113,6 +126,7 @@ kernel.start()
 print("KERNEL_OK")
 print(kernel.identity.identity_id)
 assert kernel.conversation is not None
+assert kernel.context is not None
 """
     result = subprocess.run(
         [sys.executable, "-c", code],

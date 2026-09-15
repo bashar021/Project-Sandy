@@ -5,11 +5,14 @@ from pathlib import Path
 import pytest
 
 from src.sandy.config import SandyConfig
+from src.sandy.context import ContextService
 from src.sandy.conversation import ConversationStore
 from src.sandy.conversation_service import ConversationService
+from src.sandy.identity import load_or_create_identity
 from src.sandy.kernel import SandyKernel, create_kernel
 from src.sandy.model import MockModel
 from src.sandy.state import SandyState
+from src.sandy.world import WorldStore
 
 
 @pytest.fixture
@@ -24,6 +27,7 @@ def config(data_dir: Path) -> SandyConfig:
     return SandyConfig(
         data_dir=data_dir,
         conversation_context_window=3,
+        recent_events_limit=3,
     )
 
 
@@ -48,6 +52,31 @@ def conversation_service(conversation_store: ConversationStore) -> ConversationS
         model=MockModel(),
         context_window=3,
     )
+
+
+@pytest.fixture
+def world_store(state: SandyState) -> WorldStore:
+    store = WorldStore(state)
+    store.initialize()
+    return store
+
+
+@pytest.fixture
+def context_service(
+    world_store: WorldStore,
+    state: SandyState,
+    conversation_service: ConversationService,
+    config: SandyConfig,
+) -> ContextService:
+    identity = load_or_create_identity(state)
+    service = ContextService(
+        world=world_store,
+        identity=identity,
+        conversation=conversation_service,
+        recent_events_limit=config.recent_events_limit,
+    )
+    service.initialize()
+    return service
 
 
 @pytest.fixture

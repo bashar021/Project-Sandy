@@ -65,6 +65,19 @@ def test_identity_memory_knowledge_conversation_and_context_coexist(kernel):
     }
     assert kernel.context is not None
 
+    from src.sandy.reasoning import ReasoningRequest
+
+    reasoning_result = kernel.reasoning.reason(
+        ReasoningRequest(
+            mode="answer",
+            question="What is the current project?",
+            context=snapshot,
+            reasoning_id="reasoning-regression-1",
+        )
+    )
+    assert reasoning_result.status in {"completed", "needs_information"}
+    assert kernel.reasoning_store.get("reasoning-regression-1") is not None
+
 
 def test_state_persistence_across_reload(data_dir: Path):
     state = SandyState(data_dir / "sandy.db")
@@ -127,6 +140,8 @@ print("KERNEL_OK")
 print(kernel.identity.identity_id)
 assert kernel.conversation is not None
 assert kernel.context is not None
+assert kernel.reasoning is not None
+assert kernel.reasoning_store is not None
 """
     result = subprocess.run(
         [sys.executable, "-c", code],

@@ -6,6 +6,7 @@ from .identity import SandyIdentity, load_or_create_identity
 from .knowledge import KnowledgeStore
 from .memory import MemoryStore
 from .model import MockModel, ModelInterface
+from .reasoning import ReasoningEngine, ReasoningStore
 from .state import SandyState
 from .world import WorldStore
 
@@ -22,6 +23,8 @@ class SandyKernel:
         knowledge: KnowledgeStore,
         conversation: ConversationService,
         context: ContextService,
+        reasoning: ReasoningEngine,
+        reasoning_store: ReasoningStore,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -30,6 +33,8 @@ class SandyKernel:
         self.knowledge = knowledge
         self.conversation = conversation
         self.context = context
+        self.reasoning = reasoning
+        self.reasoning_store = reasoning_store
 
     def start(self) -> None:
         self.state.initialize()
@@ -37,6 +42,7 @@ class SandyKernel:
         self.knowledge.initialize()
         self.conversation.store.initialize()
         self.context.initialize()
+        self.reasoning_store.initialize()
 
         print(f"{self.identity.name} is starting...")
         print(f"Identity ID: {self.identity.identity_id}")
@@ -58,7 +64,7 @@ def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
 ) -> SandyKernel:
-    """Build a fully wired Sandy kernel with conversation and context support."""
+    """Build a fully wired Sandy kernel with context and reasoning support."""
     if config is None:
         config = get_config()
 
@@ -95,6 +101,16 @@ def create_kernel(
     )
     context.initialize()
 
+    reasoning_store = ReasoningStore(state)
+    reasoning_store.initialize()
+    reasoning = ReasoningEngine(
+        store=reasoning_store,
+        auto_persist=True,
+        completed_confidence=config.reasoning_completed_confidence,
+        needs_info_confidence=config.reasoning_needs_info_confidence,
+        conflicted_confidence=config.reasoning_conflicted_confidence,
+    )
+
     return SandyKernel(
         config=config,
         identity=identity,
@@ -103,6 +119,8 @@ def create_kernel(
         knowledge=knowledge,
         conversation=conversation,
         context=context,
+        reasoning=reasoning,
+        reasoning_store=reasoning_store,
     )
 
 

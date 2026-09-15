@@ -16,6 +16,11 @@ class SandyConfig:
     # How many recent events to include in context snapshots by default.
     recent_events_limit: int = 5
 
+    # Phase 1 heuristic confidence defaults for ReasoningEngine.
+    reasoning_completed_confidence: float = 0.85
+    reasoning_needs_info_confidence: float = 0.2
+    reasoning_conflicted_confidence: float = 0.35
+
 
 
 def get_config() -> SandyConfig:

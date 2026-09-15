@@ -1,0 +1,1585 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+from .context import ContextSnapshot, CurrentSituation
+from .state import SandyState
+
+
+REASONING_MODES = frozenset(
+    {
+        "answer",
+        "explain",
+        "summarize",
+        "compare",
+        "decide",
+        "identify_missing_information",
+    }
+)
+
+REASONING_STATUSES = frozenset(
+    {
+        "completed",
+        "needs_information",
+        "conflicted",
+        "failed",
+    }
+)
+
+EVIDENCE_SOURCE_TYPES = frozenset(
+    {
+        "identity",
+        "conversation",
+        "memory",
+        "knowledge",
+        "world_entity",
+        "relationship",
+        "current_situation",
+        "constraint",
+    }
+)
+
+
+class ReasoningError(ValueError):
+    """Raised for invalid reasoning requests or malformed stored records."""
+
+
+@dataclass(frozen=True)
+class ReasoningEvidence:
+    """Reference to structured context that supports a conclusion."""
+
+    source_type: str
+    source_id: str
+    field: str
+    fact: str
+    relevance: str = "supporting"
+
+    def __post_init__(self) -> None:
+        if self.source_type not in EVIDENCE_SOURCE_TYPES:
+            raise ReasoningError(f"Invalid evidence source type: {self.source_type}")
+        if not self.source_id or not self.field or not isinstance(self.fact, str):
+            raise ReasoningError("Evidence requires source_id, field, and fact")
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ReasoningEvidence:
+        if not isinstance(data, dict):
+            raise ReasoningError("Evidence must be an object")
+        return cls(
+            source_type=str(data["source_type"]),
+            source_id=str(data["source_id"]),
+            field=str(data["field"]),
+            fact=str(data["fact"]),
+            relevance=str(data.get("relevance", "supporting")),
+        )
+
+
+@dataclass(frozen=True)
+class ReasoningRequest:
+    """Structured request for a Phase 1 reasoning operation."""
+
+    mode: str
+    question: str
+    context: ContextSnapshot
+    constraints: dict[str, Any] = field(default_factory=dict)
+    reasoning_id: str | None = None
+    created_at: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mode", self._validated_mode(self.mode))
+        object.__setattr__(self, "question", self._validated_question(self.question))
+        object.__setattr__(
+            self,
+            "constraints",
+            self._validated_constraints(self.constraints),
+        )
+        if not isinstance(self.context, ContextSnapshot):
+            raise ReasoningError("context must be a ContextSnapshot")
+        if self.reasoning_id is None:
+            object.__setattr__(self, "reasoning_id", f"reasoning-{uuid4().hex}")
+        elif not self.reasoning_id:
+            raise ReasoningError("reasoning_id must be non-empty")
+        if self.created_at is None:
+            object.__setattr__(
+                self,
+                "created_at",
+                datetime.now(timezone.utc).isoformat(),
+            )
+        elif not isinstance(self.created_at, str) or not self.created_at.strip():
+            raise ReasoningError("created_at must be a non-empty timestamp string")
+
+    @staticmethod
+    def _validated_mode(mode: str) -> str:
+        if mode not in REASONING_MODES:
+            raise ReasoningError(f"Invalid reasoning mode: {mode}")
+        return mode
+
+    @staticmethod
+    def _validated_question(question: str) -> str:
+        if not isinstance(question, str) or not question.strip():
+            raise ReasoningError("question must be non-empty")
+        return question.strip()
+
+    @staticmethod
+    def _validated_constraints(constraints: Any) -> dict[str, Any]:
+        if constraints is None:
+            return {}
+        if not isinstance(constraints, dict):
+            raise ReasoningError("constraints must be a dictionary")
+        # Reject nested non-JSON-serializable values early.
+        try:
+            json.dumps(constraints)
+        except (TypeError, ValueError) as exc:
+            raise ReasoningError("constraints must be JSON-serializable") from exc
+        return constraints
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "reasoning_id": self.reasoning_id,
+            "mode": self.mode,
+            "question": self.question,
+            "constraints": dict(self.constraints),
+            "created_at": self.created_at,
+            "context": self.context.to_dict(),
+        }
+
+
+@dataclass(frozen=True)
+class ReasoningResult:
+    """Structured, inspectable reasoning outcome without chain-of-thought."""
+
+    reasoning_id: str
+    status: str
+    mode: str
+    question: str
+    conclusion: str
+    confidence: float
+    assumptions: list[str]
+    evidence: list[ReasoningEvidence]
+    uncertainties: list[str]
+    contradictions: list[str]
+    missing_information: list[str]
+    decision_factors: list[str]
+    created_at: str
+    completed_at: str
+
+    def __post_init__(self) -> None:
+        if self.status not in REASONING_STATUSES:
+            raise ReasoningError(f"Invalid reasoning status: {self.status}")
+        if self.mode not in REASONING_MODES:
+            raise ReasoningError(f"Invalid reasoning mode: {self.mode}")
+        if not (0.0 <= float(self.confidence) <= 1.0):
+            raise ReasoningError("confidence must be between 0.0 and 1.0")
+        object.__setattr__(self, "confidence", float(self.confidence))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "reasoning_id": self.reasoning_id,
+            "status": self.status,
+            "mode": self.mode,
+            "question": self.question,
+            "conclusion": self.conclusion,
+            "confidence": self.confidence,
+            "assumptions": list(self.assumptions),
+            "evidence": [item.to_dict() for item in self.evidence],
+            "uncertainties": list(self.uncertainties),
+            "contradictions": list(self.contradictions),
+            "missing_information": list(self.missing_information),
+            "decision_factors": list(self.decision_factors),
+            "created_at": self.created_at,
+            "completed_at": self.completed_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ReasoningResult:
+        if not isinstance(data, dict):
+            raise ReasoningError("ReasoningResult must be an object")
+        try:
+            evidence_raw = data.get("evidence", [])
+            if not isinstance(evidence_raw, list):
+                raise ReasoningError("evidence must be a list")
+            evidence = [ReasoningEvidence.from_dict(item) for item in evidence_raw]
+            return cls(
+                reasoning_id=str(data["reasoning_id"]),
+                status=str(data["status"]),
+                mode=str(data["mode"]),
+                question=str(data["question"]),
+                conclusion=str(data["conclusion"]),
+                confidence=float(data["confidence"]),
+                assumptions=_string_list(data.get("assumptions", [])),
+                evidence=evidence,
+                uncertainties=_string_list(data.get("uncertainties", [])),
+                contradictions=_string_list(data.get("contradictions", [])),
+                missing_information=_string_list(data.get("missing_information", [])),
+                decision_factors=_string_list(data.get("decision_factors", [])),
+                created_at=str(data["created_at"]),
+                completed_at=str(data["completed_at"]),
+            )
+        except KeyError as exc:
+            raise ReasoningError(f"Malformed reasoning record missing {exc}") from exc
+        except (TypeError, ValueError) as exc:
+            raise ReasoningError(f"Malformed reasoning record: {exc}") from exc
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        raise ReasoningError("expected a list of strings")
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ReasoningError("expected a list of strings")
+        result.append(item)
+    return result
+
+
+class ReasoningStore:
+    """Persistence for structured reasoning history."""
+
+    def __init__(self, state: SandyState) -> None:
+        self.state = state
+
+    def initialize(self) -> None:
+        self.state.execute(
+            """
+            CREATE TABLE IF NOT EXISTS reasoning_records (
+                reasoning_id TEXT PRIMARY KEY,
+                mode TEXT NOT NULL,
+                question TEXT NOT NULL,
+                status TEXT NOT NULL,
+                conclusion TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                assumptions TEXT NOT NULL,
+                evidence TEXT NOT NULL,
+                uncertainties TEXT NOT NULL,
+                contradictions TEXT NOT NULL,
+                missing_information TEXT NOT NULL,
+                decision_factors TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                completed_at TEXT NOT NULL
+            )
+            """
+        )
+        self.state.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_reasoning_records_created
+            ON reasoning_records (created_at DESC)
+            """
+        )
+        self.state.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_reasoning_records_mode_status
+            ON reasoning_records (mode, status)
+            """
+        )
+
+    def save(self, result: ReasoningResult) -> ReasoningResult:
+        payload = result.to_dict()
+        self.state.execute(
+            """
+            INSERT INTO reasoning_records (
+                reasoning_id,
+                mode,
+                question,
+                status,
+                conclusion,
+                confidence,
+                assumptions,
+                evidence,
+                uncertainties,
+                contradictions,
+                missing_information,
+                decision_factors,
+                created_at,
+                completed_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(reasoning_id) DO UPDATE SET
+                mode = excluded.mode,
+                question = excluded.question,
+                status = excluded.status,
+                conclusion = excluded.conclusion,
+                confidence = excluded.confidence,
+                assumptions = excluded.assumptions,
+                evidence = excluded.evidence,
+                uncertainties = excluded.uncertainties,
+                contradictions = excluded.contradictions,
+                missing_information = excluded.missing_information,
+                decision_factors = excluded.decision_factors,
+                created_at = excluded.created_at,
+                completed_at = excluded.completed_at
+            """,
+            (
+                payload["reasoning_id"],
+                payload["mode"],
+                payload["question"],
+                payload["status"],
+                payload["conclusion"],
+                payload["confidence"],
+                json.dumps(payload["assumptions"]),
+                json.dumps(payload["evidence"]),
+                json.dumps(payload["uncertainties"]),
+                json.dumps(payload["contradictions"]),
+                json.dumps(payload["missing_information"]),
+                json.dumps(payload["decision_factors"]),
+                payload["created_at"],
+                payload["completed_at"],
+            ),
+        )
+        return result
+
+    def get(self, reasoning_id: str) -> ReasoningResult | None:
+        row = self.state.fetch_one(
+            """
+            SELECT
+                reasoning_id,
+                mode,
+                question,
+                status,
+                conclusion,
+                confidence,
+                assumptions,
+                evidence,
+                uncertainties,
+                contradictions,
+                missing_information,
+                decision_factors,
+                created_at,
+                completed_at
+            FROM reasoning_records
+            WHERE reasoning_id = ?
+            """,
+            (reasoning_id,),
+        )
+        if row is None:
+            return None
+        return self._row_to_result(row)
+
+    def list_recent(
+        self,
+        *,
+        limit: int = 20,
+        mode: str | None = None,
+        status: str | None = None,
+    ) -> list[ReasoningResult]:
+        if limit < 1:
+            raise ReasoningError("limit must be >= 1")
+        if mode is not None and mode not in REASONING_MODES:
+            raise ReasoningError(f"Invalid reasoning mode: {mode}")
+        if status is not None and status not in REASONING_STATUSES:
+            raise ReasoningError(f"Invalid reasoning status: {status}")
+
+        query = """
+            SELECT
+                reasoning_id,
+                mode,
+                question,
+                status,
+                conclusion,
+                confidence,
+                assumptions,
+                evidence,
+                uncertainties,
+                contradictions,
+                missing_information,
+                decision_factors,
+                created_at,
+                completed_at
+            FROM reasoning_records
+        """
+        clauses: list[str] = []
+        params: list[Any] = []
+        if mode is not None:
+            clauses.append("mode = ?")
+            params.append(mode)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY completed_at DESC, reasoning_id DESC LIMIT ?"
+        params.append(limit)
+
+        rows = self.state.fetch_all(query, tuple(params))
+        return [self._row_to_result(row) for row in rows]
+
+    def _row_to_result(self, row: tuple[Any, ...]) -> ReasoningResult:
+        try:
+            evidence = json.loads(row[7])
+            assumptions = json.loads(row[6])
+            uncertainties = json.loads(row[8])
+            contradictions = json.loads(row[9])
+            missing_information = json.loads(row[10])
+            decision_factors = json.loads(row[11])
+        except json.JSONDecodeError as exc:
+            raise ReasoningError(
+                f"Malformed serialized reasoning record: {row[0]}"
+            ) from exc
+
+        return ReasoningResult.from_dict(
+            {
+                "reasoning_id": row[0],
+                "mode": row[1],
+                "question": row[2],
+                "status": row[3],
+                "conclusion": row[4],
+                "confidence": row[5],
+                "assumptions": assumptions,
+                "evidence": evidence,
+                "uncertainties": uncertainties,
+                "contradictions": contradictions,
+                "missing_information": missing_information,
+                "decision_factors": decision_factors,
+                "created_at": row[12],
+                "completed_at": row[13],
+            }
+        )
+
+
+class ReasoningEngine:
+    """Deterministic Phase 1 reasoning over ContextSnapshot."""
+
+    def __init__(
+        self,
+        store: ReasoningStore | None = None,
+        *,
+        auto_persist: bool = True,
+        completed_confidence: float = 0.85,
+        needs_info_confidence: float = 0.2,
+        conflicted_confidence: float = 0.35,
+    ) -> None:
+        self.store = store
+        self.auto_persist = auto_persist
+        self.completed_confidence = completed_confidence
+        self.needs_info_confidence = needs_info_confidence
+        self.conflicted_confidence = conflicted_confidence
+
+    def reason(self, request: ReasoningRequest) -> ReasoningResult:
+        if not isinstance(request, ReasoningRequest):
+            raise ReasoningError("request must be a ReasoningRequest")
+
+        completed_at = datetime.now(timezone.utc).isoformat()
+        try:
+            if request.mode == "answer":
+                result = self._answer(request, completed_at)
+            elif request.mode == "explain":
+                result = self._explain(request, completed_at)
+            elif request.mode == "summarize":
+                result = self._summarize(request, completed_at)
+            elif request.mode == "compare":
+                result = self._compare(request, completed_at)
+            elif request.mode == "decide":
+                result = self._decide(request, completed_at)
+            elif request.mode == "identify_missing_information":
+                result = self._identify_missing(request, completed_at)
+            else:
+                raise ReasoningError(f"Unsupported mode: {request.mode}")
+        except ReasoningError:
+            raise
+        except Exception as exc:  # pragma: no cover - defensive
+            result = self._build_result(
+                request=request,
+                status="failed",
+                conclusion=f"Reasoning failed: {exc}",
+                confidence=0.0,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["Unexpected reasoning failure"],
+                contradictions=[],
+                missing_information=[],
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        if self.auto_persist and self.store is not None:
+            self.store.save(result)
+        return result
+
+    def explain_reasoning(self, result: ReasoningResult) -> dict[str, Any]:
+        """User-facing inspection API based only on structured metadata."""
+        if not isinstance(result, ReasoningResult):
+            raise ReasoningError("result must be a ReasoningResult")
+        return {
+            "reasoning_id": result.reasoning_id,
+            "mode": result.mode,
+            "question": result.question,
+            "status": result.status,
+            "conclusion": result.conclusion,
+            "confidence": result.confidence,
+            "assumptions": list(result.assumptions),
+            "evidence": [item.to_dict() for item in result.evidence],
+            "uncertainties": list(result.uncertainties),
+            "contradictions": list(result.contradictions),
+            "missing_information": list(result.missing_information),
+            "decision_factors": list(result.decision_factors),
+            "created_at": result.created_at,
+            "completed_at": result.completed_at,
+            "explanation": self._user_explanation(result),
+        }
+
+    def _user_explanation(self, result: ReasoningResult) -> str:
+        parts = [
+            f"Mode `{result.mode}` produced status `{result.status}`.",
+            f"Conclusion: {result.conclusion}",
+            f"Confidence (Phase 1 heuristic): {result.confidence:.2f}.",
+        ]
+        if result.evidence:
+            parts.append(
+                "Evidence references: "
+                + ", ".join(
+                    f"{item.source_type}:{item.source_id}.{item.field}"
+                    for item in result.evidence
+                )
+                + "."
+            )
+        if result.assumptions:
+            parts.append("Assumptions: " + "; ".join(result.assumptions) + ".")
+        if result.uncertainties:
+            parts.append("Uncertainties: " + "; ".join(result.uncertainties) + ".")
+        if result.missing_information:
+            parts.append(
+                "Missing information: " + "; ".join(result.missing_information) + "."
+            )
+        if result.contradictions:
+            parts.append("Contradictions: " + "; ".join(result.contradictions) + ".")
+        if result.decision_factors:
+            parts.append(
+                "Decision factors: " + "; ".join(result.decision_factors) + "."
+            )
+        return " ".join(parts)
+
+    def _build_result(
+        self,
+        *,
+        request: ReasoningRequest,
+        status: str,
+        conclusion: str,
+        confidence: float,
+        assumptions: list[str],
+        evidence: list[ReasoningEvidence],
+        uncertainties: list[str],
+        contradictions: list[str],
+        missing_information: list[str],
+        decision_factors: list[str],
+        completed_at: str,
+    ) -> ReasoningResult:
+        return ReasoningResult(
+            reasoning_id=request.reasoning_id or f"reasoning-{uuid4().hex}",
+            status=status,
+            mode=request.mode,
+            question=request.question,
+            conclusion=conclusion,
+            confidence=max(0.0, min(1.0, confidence)),
+            assumptions=list(assumptions),
+            evidence=list(evidence),
+            uncertainties=list(uncertainties),
+            contradictions=list(contradictions),
+            missing_information=list(missing_information),
+            decision_factors=list(decision_factors),
+            created_at=request.created_at or completed_at,
+            completed_at=completed_at,
+        )
+
+    def _detect_contradictions(
+        self,
+        snapshot: ContextSnapshot,
+        constraints: dict[str, Any],
+    ) -> list[str]:
+        contradictions: list[str] = []
+
+        current_projects = [
+            entity
+            for entity in snapshot.active_projects
+            if entity.temporal_class == "current"
+        ]
+        if len(current_projects) > 1:
+            names = ", ".join(sorted(entity.name for entity in current_projects))
+            contradictions.append(
+                f"Multiple projects marked temporal_class=current: {names}"
+            )
+
+        situation = snapshot.current_situation
+        if (
+            situation.active_project is not None
+            and situation.active_project.status == "completed"
+        ):
+            contradictions.append(
+                "Current situation active_project has status=completed"
+            )
+
+        # Same type + name with differing status.
+        by_key: dict[tuple[str, str], list[str]] = {}
+        for entity in (
+            snapshot.active_projects
+            + snapshot.active_tasks
+            + snapshot.active_goals
+            + snapshot.relevant_people
+            + snapshot.relevant_preferences
+            + snapshot.recent_events
+            + snapshot.relevant_places
+            + snapshot.relevant_organizations
+        ):
+            by_key.setdefault((entity.entity_type, entity.name), []).append(
+                entity.status
+            )
+        for (entity_type, name), statuses in sorted(by_key.items()):
+            unique_statuses = sorted(set(statuses))
+            if len(unique_statuses) > 1:
+                contradictions.append(
+                    f"Conflicting statuses for {entity_type} '{name}': "
+                    + ", ".join(unique_statuses)
+                )
+
+        # Conflicting temporal classes for same-named events.
+        event_temporal: dict[str, set[str]] = {}
+        for entity in snapshot.recent_events:
+            event_temporal.setdefault(entity.name, set()).add(entity.temporal_class)
+        for name, classes in sorted(event_temporal.items()):
+            if "upcoming" in classes and "historical" in classes:
+                contradictions.append(
+                    f"Event '{name}' marked both upcoming and historical"
+                )
+
+        explicit = constraints.get("contradictions")
+        if isinstance(explicit, list):
+            for item in explicit:
+                if isinstance(item, str) and item.strip():
+                    contradictions.append(item.strip())
+
+        return contradictions
+
+    def _situation_evidence(
+        self,
+        situation: CurrentSituation,
+    ) -> list[ReasoningEvidence]:
+        evidence: list[ReasoningEvidence] = []
+        if situation.current_focus:
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="current_situation",
+                    source_id="current",
+                    field="current_focus",
+                    fact=situation.current_focus,
+                )
+            )
+        if situation.active_project is not None:
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="current_situation",
+                    source_id=situation.active_project.entity_id,
+                    field="active_project",
+                    fact=situation.active_project.name,
+                )
+            )
+        if situation.active_task is not None:
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="current_situation",
+                    source_id=situation.active_task.entity_id,
+                    field="active_task",
+                    fact=situation.active_task.name,
+                )
+            )
+        if situation.active_goal is not None:
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="current_situation",
+                    source_id=situation.active_goal.entity_id,
+                    field="active_goal",
+                    fact=situation.active_goal.name,
+                )
+            )
+        return evidence
+
+    def _entity_evidence(self, entity: Any, field_name: str = "name") -> ReasoningEvidence:
+        return ReasoningEvidence(
+            source_type="world_entity",
+            source_id=entity.entity_id,
+            field=field_name,
+            fact=getattr(entity, field_name),
+        )
+
+    def _question_focus(self, question: str) -> str:
+        lowered = question.lower()
+        if "project" in lowered:
+            return "project"
+        if "task" in lowered:
+            return "task"
+        if "goal" in lowered:
+            return "goal"
+        if "preference" in lowered:
+            return "preference"
+        if "person" in lowered or "people" in lowered or "who" in lowered:
+            return "person"
+        if "event" in lowered:
+            return "event"
+        if "place" in lowered or "location" in lowered:
+            return "place"
+        if "organization" in lowered:
+            return "organization"
+        if "focus" in lowered:
+            return "focus"
+        return "general"
+
+    def _answer(self, request: ReasoningRequest, completed_at: str) -> ReasoningResult:
+        snapshot = request.context
+        contradictions = self._detect_contradictions(snapshot, request.constraints)
+        focus = self._question_focus(request.question)
+        situation = snapshot.current_situation
+        assumptions: list[str] = []
+        uncertainties: list[str] = []
+        missing: list[str] = []
+        evidence: list[ReasoningEvidence] = []
+        decision_factors: list[str] = []
+
+        if contradictions and focus in {"project", "task", "goal", "general"}:
+            return self._build_result(
+                request=request,
+                status="conflicted",
+                conclusion=(
+                    "Unable to provide a reliable answer because contradictory "
+                    "context was detected."
+                ),
+                confidence=self.conflicted_confidence,
+                assumptions=assumptions,
+                evidence=self._situation_evidence(situation),
+                uncertainties=["Contradictory context reduces answer reliability"],
+                contradictions=contradictions,
+                missing_information=missing,
+                decision_factors=["Resolve contradictions before answering"],
+                completed_at=completed_at,
+            )
+
+        if focus == "project":
+            if situation.active_project is not None:
+                evidence.extend(self._situation_evidence(situation))
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=(
+                        f"The current project is {situation.active_project.name}."
+                    ),
+                    confidence=self.completed_confidence,
+                    assumptions=[
+                        "Current situation active_project is authoritative"
+                    ],
+                    evidence=evidence,
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Prefer current_situation.active_project"],
+                    completed_at=completed_at,
+                )
+            if len(snapshot.active_projects) == 1:
+                project = snapshot.active_projects[0]
+                evidence.append(self._entity_evidence(project))
+                assumptions.append(
+                    "No current_situation override; using sole active project"
+                )
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=f"The current project is {project.name}.",
+                    confidence=0.7,
+                    assumptions=assumptions,
+                    evidence=evidence,
+                    uncertainties=[
+                        "No explicit current_situation.active_project override"
+                    ],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Single active project available"],
+                    completed_at=completed_at,
+                )
+            if len(snapshot.active_projects) > 1:
+                missing.append("Which active project is currently selected")
+                uncertainties.append("Multiple active projects without selection")
+                return self._build_result(
+                    request=request,
+                    status="needs_information",
+                    conclusion=(
+                        "Multiple active projects exist and none is selected as "
+                        "current."
+                    ),
+                    confidence=self.needs_info_confidence,
+                    assumptions=[],
+                    evidence=[
+                        self._entity_evidence(item) for item in snapshot.active_projects
+                    ],
+                    uncertainties=uncertainties,
+                    contradictions=contradictions,
+                    missing_information=missing,
+                    decision_factors=["Need explicit current project selection"],
+                    completed_at=completed_at,
+                )
+            missing.append("An active or current project in context")
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion="No current project is available in the supplied context.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["Project information is absent"],
+                contradictions=contradictions,
+                missing_information=missing,
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        if focus == "task":
+            if situation.active_task is not None:
+                evidence.extend(self._situation_evidence(situation))
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=f"The current task is {situation.active_task.name}.",
+                    confidence=self.completed_confidence,
+                    assumptions=["Current situation active_task is authoritative"],
+                    evidence=evidence,
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Prefer current_situation.active_task"],
+                    completed_at=completed_at,
+                )
+            missing.append("An active or current task in context")
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion="No current task is available in the supplied context.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["Task information is absent"],
+                contradictions=contradictions,
+                missing_information=missing,
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        if focus == "goal":
+            if situation.active_goal is not None:
+                evidence.extend(self._situation_evidence(situation))
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=f"The current goal is {situation.active_goal.name}.",
+                    confidence=self.completed_confidence,
+                    assumptions=["Current situation active_goal is authoritative"],
+                    evidence=evidence,
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Prefer current_situation.active_goal"],
+                    completed_at=completed_at,
+                )
+            if len(snapshot.active_goals) == 1:
+                goal = snapshot.active_goals[0]
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=f"The current goal is {goal.name}.",
+                    confidence=0.7,
+                    assumptions=["Using sole active goal"],
+                    evidence=[self._entity_evidence(goal)],
+                    uncertainties=[
+                        "No explicit current_situation.active_goal override"
+                    ],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Single active goal available"],
+                    completed_at=completed_at,
+                )
+            missing.append("An active or current goal in context")
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion="No current goal is available in the supplied context.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["Goal information is absent"],
+                contradictions=contradictions,
+                missing_information=missing,
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        if focus == "focus":
+            if situation.current_focus:
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=f"The current focus is {situation.current_focus}.",
+                    confidence=self.completed_confidence,
+                    assumptions=[],
+                    evidence=self._situation_evidence(situation),
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["current_situation.current_focus"],
+                    completed_at=completed_at,
+                )
+            missing.append("current_situation.current_focus")
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion="No current focus is set in the supplied context.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["Focus is unknown"],
+                contradictions=contradictions,
+                missing_information=missing,
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        # General answer: only report known identity + situation facts.
+        known_bits: list[str] = []
+        if snapshot.identity.get("name"):
+            known_bits.append(f"Assistant identity is {snapshot.identity['name']}")
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="identity",
+                    source_id=str(snapshot.identity.get("identity_id", "identity")),
+                    field="name",
+                    fact=str(snapshot.identity["name"]),
+                )
+            )
+        evidence.extend(self._situation_evidence(situation))
+        if situation.active_project is not None:
+            known_bits.append(f"active project {situation.active_project.name}")
+        if situation.active_task is not None:
+            known_bits.append(f"active task {situation.active_task.name}")
+        if situation.current_focus:
+            known_bits.append(f"focus {situation.current_focus}")
+
+        if not known_bits:
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion=(
+                    "Insufficient structured context to answer the question "
+                    "without speculation."
+                ),
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["No grounded facts matched the question"],
+                contradictions=contradictions,
+                missing_information=[
+                    "Relevant structured facts answering the question"
+                ],
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        return self._build_result(
+            request=request,
+            status="completed",
+            conclusion="Known context: " + "; ".join(known_bits) + ".",
+            confidence=0.65,
+            assumptions=[
+                "Only explicitly present context fields were used"
+            ],
+            evidence=evidence,
+            uncertainties=[
+                "Answer is limited to available structured context fields"
+            ],
+            contradictions=contradictions,
+            missing_information=[],
+            decision_factors=["Ground answers only in supplied snapshot fields"],
+            completed_at=completed_at,
+        )
+
+    def _explain(self, request: ReasoningRequest, completed_at: str) -> ReasoningResult:
+        snapshot = request.context
+        contradictions = self._detect_contradictions(snapshot, request.constraints)
+        situation = snapshot.current_situation
+        subject = str(request.constraints.get("subject", request.question))
+        evidence = self._situation_evidence(situation)
+
+        facts: list[str] = []
+        if situation.active_project is not None:
+            facts.append(f"active project is {situation.active_project.name}")
+        if situation.active_task is not None:
+            facts.append(f"active task is {situation.active_task.name}")
+        if situation.active_goal is not None:
+            facts.append(f"active goal is {situation.active_goal.name}")
+        if situation.current_focus:
+            facts.append(f"current focus is {situation.current_focus}")
+        for preference in snapshot.relevant_preferences:
+            facts.append(f"preference: {preference.name}")
+            evidence.append(self._entity_evidence(preference))
+        for relationship in snapshot.relationships:
+            facts.append(
+                f"{relationship.source_entity_id} "
+                f"{relationship.relationship_type} "
+                f"{relationship.target_entity_id}"
+            )
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="relationship",
+                    source_id=relationship.relationship_id,
+                    field="relationship_type",
+                    fact=relationship.relationship_type,
+                )
+            )
+
+        if contradictions:
+            return self._build_result(
+                request=request,
+                status="conflicted",
+                conclusion=(
+                    f"Cannot reliably explain '{subject}' due to contradictory context."
+                ),
+                confidence=self.conflicted_confidence,
+                assumptions=[],
+                evidence=evidence,
+                uncertainties=["Contradictions undermine explanation reliability"],
+                contradictions=contradictions,
+                missing_information=[],
+                decision_factors=["Resolve contradictions before explaining"],
+                completed_at=completed_at,
+            )
+
+        if not facts:
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion=f"No structured context is available to explain '{subject}'.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["Explanation target lacks supporting context"],
+                contradictions=[],
+                missing_information=["Supporting world/situation facts"],
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        return self._build_result(
+            request=request,
+            status="completed",
+            conclusion=(
+                f"Explanation for '{subject}' based on available context: "
+                + "; ".join(facts)
+                + "."
+            ),
+            confidence=0.8,
+            assumptions=["Explanation uses only supplied structured facts"],
+            evidence=evidence,
+            uncertainties=[],
+            contradictions=[],
+            missing_information=[],
+            decision_factors=["Use current situation and related entities"],
+            completed_at=completed_at,
+        )
+
+    def _summarize(
+        self,
+        request: ReasoningRequest,
+        completed_at: str,
+    ) -> ReasoningResult:
+        snapshot = request.context
+        contradictions = self._detect_contradictions(snapshot, request.constraints)
+        parts: list[str] = []
+        evidence: list[ReasoningEvidence] = []
+
+        parts.append(
+            f"Identity: {snapshot.identity.get('name', 'unknown')} "
+            f"({snapshot.identity.get('identity_id', 'unknown')})"
+        )
+        evidence.append(
+            ReasoningEvidence(
+                source_type="identity",
+                source_id=str(snapshot.identity.get("identity_id", "identity")),
+                field="identity_id",
+                fact=str(snapshot.identity.get("identity_id", "")),
+            )
+        )
+
+        situation = snapshot.current_situation
+        evidence.extend(self._situation_evidence(situation))
+        if situation.current_focus:
+            parts.append(f"Focus: {situation.current_focus}")
+        if situation.active_project is not None:
+            parts.append(f"Active project: {situation.active_project.name}")
+        if situation.active_task is not None:
+            parts.append(f"Active task: {situation.active_task.name}")
+        if situation.active_goal is not None:
+            parts.append(f"Active goal: {situation.active_goal.name}")
+
+        if snapshot.active_projects:
+            names = ", ".join(entity.name for entity in snapshot.active_projects)
+            parts.append(f"Active projects: {names}")
+            evidence.extend(
+                self._entity_evidence(entity) for entity in snapshot.active_projects
+            )
+        if snapshot.recent_events:
+            names = ", ".join(entity.name for entity in snapshot.recent_events)
+            parts.append(f"Recent events: {names}")
+            evidence.extend(
+                self._entity_evidence(entity) for entity in snapshot.recent_events
+            )
+        if snapshot.recent_conversation:
+            parts.append(
+                f"Recent conversation messages: {len(snapshot.recent_conversation)}"
+            )
+            last = snapshot.recent_conversation[-1]
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="conversation",
+                    source_id=last.message_id,
+                    field="content",
+                    fact=last.content,
+                )
+            )
+
+        if contradictions:
+            return self._build_result(
+                request=request,
+                status="conflicted",
+                conclusion="Summary blocked by contradictory context: "
+                + "; ".join(parts),
+                confidence=self.conflicted_confidence,
+                assumptions=[],
+                evidence=evidence,
+                uncertainties=["Contradictions present in summarized context"],
+                contradictions=contradictions,
+                missing_information=[],
+                decision_factors=["Prefer conflict disclosure over silent merge"],
+                completed_at=completed_at,
+            )
+
+        if len(parts) <= 1 and situation.active_project is None:
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion="Context contains little structured information to summarize.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=evidence,
+                uncertainties=["Sparse context"],
+                contradictions=[],
+                missing_information=["Additional world or situation facts"],
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        return self._build_result(
+            request=request,
+            status="completed",
+            conclusion=" | ".join(parts),
+            confidence=0.8,
+            assumptions=["Summary includes only fields present in ContextSnapshot"],
+            evidence=evidence,
+            uncertainties=[],
+            contradictions=[],
+            missing_information=[],
+            decision_factors=["Preserve explicit identity/situation/world facts"],
+            completed_at=completed_at,
+        )
+
+    def _compare(self, request: ReasoningRequest, completed_at: str) -> ReasoningResult:
+        items = request.constraints.get("items")
+        if not isinstance(items, list) or len(items) < 2:
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion="Compare mode requires constraints.items with at least two items.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=[],
+                contradictions=[],
+                missing_information=["constraints.items with >= 2 entries"],
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+
+        normalized: list[dict[str, Any]] = []
+        for item in items:
+            if isinstance(item, str):
+                normalized.append({"id": item, "name": item})
+            elif isinstance(item, dict) and "name" in item:
+                normalized.append(item)
+            else:
+                raise ReasoningError(
+                    "compare items must be strings or objects with name"
+                )
+
+        # Only compare attributes explicitly provided on all items.
+        attribute_keys = [
+            key
+            for key in sorted(
+                {
+                    key
+                    for item in normalized
+                    for key in item.keys()
+                    if key not in {"id", "name"}
+                }
+            )
+            if all(key in item for item in normalized)
+        ]
+
+        similarities: list[str] = []
+        differences: list[str] = []
+        missing_attrs: list[str] = []
+        evidence: list[ReasoningEvidence] = []
+
+        for index, item in enumerate(normalized):
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="constraint",
+                    source_id=str(item.get("id", f"item-{index}")),
+                    field="name",
+                    fact=str(item["name"]),
+                )
+            )
+
+        for key in attribute_keys:
+            values = [str(item[key]) for item in normalized]
+            if len(set(values)) == 1:
+                similarities.append(f"{key}={values[0]}")
+            else:
+                paired = ", ".join(
+                    f"{item['name']}={item[key]}" for item in normalized
+                )
+                differences.append(f"{key}: {paired}")
+
+        # Attributes present only on some items are missing comparison attributes.
+        all_keys = {
+            key
+            for item in normalized
+            for key in item.keys()
+            if key not in {"id", "name"}
+        }
+        for key in sorted(all_keys):
+            if key not in attribute_keys:
+                missing_attrs.append(key)
+
+        names = " vs ".join(str(item["name"]) for item in normalized)
+        if not attribute_keys:
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion=(
+                    f"Cannot compare {names} because no shared comparable attributes "
+                    "were supplied."
+                ),
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=evidence,
+                uncertainties=["No shared attributes available for comparison"],
+                contradictions=[],
+                missing_information=missing_attrs
+                or ["Shared comparable attributes for all items"],
+                decision_factors=["Do not invent comparison attributes"],
+                completed_at=completed_at,
+            )
+
+        conclusion_parts = [f"Comparison of {names}."]
+        if similarities:
+            conclusion_parts.append("Similarities: " + "; ".join(similarities) + ".")
+        if differences:
+            conclusion_parts.append("Differences: " + "; ".join(differences) + ".")
+
+        return self._build_result(
+            request=request,
+            status="completed",
+            conclusion=" ".join(conclusion_parts),
+            confidence=0.75,
+            assumptions=["Only explicitly shared attributes were compared"],
+            evidence=evidence,
+            uncertainties=[],
+            contradictions=[],
+            missing_information=missing_attrs,
+            decision_factors=attribute_keys,
+            completed_at=completed_at,
+        )
+
+    def _prioritize_options(
+        self,
+        options: list[str],
+        snapshot: ContextSnapshot,
+        constraints: dict[str, Any],
+    ) -> list[tuple[str, float, list[str]]]:
+        criteria = constraints.get("criteria", [])
+        if not isinstance(criteria, list):
+            criteria = []
+        preferred = constraints.get("prefer")
+        scored: list[tuple[str, float, list[str]]] = []
+
+        active_goal_names = {entity.name.lower() for entity in snapshot.active_goals}
+        active_project_names = {
+            entity.name.lower() for entity in snapshot.active_projects
+        }
+        focus = (snapshot.current_situation.current_focus or "").lower()
+
+        for option in options:
+            score = 0.0
+            factors: list[str] = []
+            lowered = option.lower()
+
+            if preferred is not None and str(preferred).lower() == lowered:
+                score += 3.0
+                factors.append("explicit prefer constraint")
+            if any(name and name in lowered for name in active_goal_names):
+                score += 2.0
+                factors.append("aligns with active goal")
+            if any(name and name in lowered for name in active_project_names):
+                score += 1.5
+                factors.append("aligns with active project")
+            if focus and focus in lowered:
+                score += 1.0
+                factors.append("aligns with current focus")
+            if "criteria_match" in criteria and option in constraints.get(
+                "criteria_matches", []
+            ):
+                score += 2.0
+                factors.append("matches declared criteria_matches")
+            if constraints.get("avoid") and str(constraints["avoid"]).lower() == lowered:
+                score -= 5.0
+                factors.append("explicit avoid constraint")
+
+            # Temporal relevance boost if option mentions upcoming event names.
+            for event in snapshot.recent_events:
+                if (
+                    event.temporal_class == "upcoming"
+                    and event.name.lower() in lowered
+                ):
+                    score += 1.0
+                    factors.append("temporally relevant upcoming event")
+
+            scored.append((option, score, factors))
+
+        scored.sort(key=lambda item: (-item[1], item[0]))
+        return scored
+
+    def _decide(self, request: ReasoningRequest, completed_at: str) -> ReasoningResult:
+        snapshot = request.context
+        contradictions = self._detect_contradictions(snapshot, request.constraints)
+        options = request.constraints.get("options")
+        if not isinstance(options, list) or not options:
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion="Decide mode requires constraints.options.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=[],
+                contradictions=contradictions,
+                missing_information=["constraints.options"],
+                decision_factors=[],
+                completed_at=completed_at,
+            )
+        if not all(isinstance(option, str) and option.strip() for option in options):
+            raise ReasoningError("decide options must be non-empty strings")
+
+        if contradictions:
+            return self._build_result(
+                request=request,
+                status="conflicted",
+                conclusion="Decision blocked due to contradictory context.",
+                confidence=self.conflicted_confidence,
+                assumptions=[],
+                evidence=self._situation_evidence(snapshot.current_situation),
+                uncertainties=["Contradictions prevent a justified decision"],
+                contradictions=contradictions,
+                missing_information=[],
+                decision_factors=["Resolve contradictions before deciding"],
+                completed_at=completed_at,
+            )
+
+        ranked = self._prioritize_options(options, snapshot, request.constraints)
+        best_option, best_score, best_factors = ranked[0]
+        second_score = ranked[1][1] if len(ranked) > 1 else None
+
+        evidence = self._situation_evidence(snapshot.current_situation)
+        for goal in snapshot.active_goals:
+            evidence.append(self._entity_evidence(goal))
+
+        if best_score <= 0:
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion=(
+                    "No option is sufficiently supported by available goals, "
+                    "constraints, or situation context."
+                ),
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=evidence,
+                uncertainties=["Insufficient decision support in context"],
+                contradictions=[],
+                missing_information=[
+                    "Clear criteria or context linking options to goals/constraints"
+                ],
+                decision_factors=[factor for _, _, factors in ranked for factor in factors],
+                completed_at=completed_at,
+            )
+
+        if second_score is not None and best_score == second_score:
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion=(
+                    "Top options are tied under current criteria; additional "
+                    "information is required to decide."
+                ),
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=evidence,
+                uncertainties=["Tied top options"],
+                contradictions=[],
+                missing_information=["Tie-breaking criterion"],
+                decision_factors=best_factors,
+                completed_at=completed_at,
+            )
+
+        return self._build_result(
+            request=request,
+            status="completed",
+            conclusion=f"Selected option: {best_option}.",
+            confidence=min(0.9, 0.55 + best_score * 0.1),
+            assumptions=[
+                "Priority used only explicit constraints and structured context"
+            ],
+            evidence=evidence,
+            uncertainties=[],
+            contradictions=[],
+            missing_information=[],
+            decision_factors=best_factors
+            or ["Highest deterministic priority score"],
+            completed_at=completed_at,
+        )
+
+    def _identify_missing(
+        self,
+        request: ReasoningRequest,
+        completed_at: str,
+    ) -> ReasoningResult:
+        snapshot = request.context
+        focus = self._question_focus(request.question)
+        known: list[str] = []
+        missing: list[str] = []
+        evidence: list[ReasoningEvidence] = []
+        situation = snapshot.current_situation
+
+        if snapshot.identity.get("name"):
+            known.append(f"identity.name={snapshot.identity['name']}")
+            evidence.append(
+                ReasoningEvidence(
+                    source_type="identity",
+                    source_id=str(snapshot.identity.get("identity_id", "identity")),
+                    field="name",
+                    fact=str(snapshot.identity["name"]),
+                )
+            )
+
+        def note_entity(label: str, entity: Any | None, missing_label: str) -> None:
+            if entity is not None:
+                known.append(f"{label}={entity.name}")
+                evidence.append(self._entity_evidence(entity))
+            else:
+                missing.append(missing_label)
+
+        if focus in {"project", "general", "focus"}:
+            note_entity(
+                "active_project",
+                situation.active_project,
+                "current/active project selection",
+            )
+        if focus in {"task", "general"}:
+            note_entity(
+                "active_task",
+                situation.active_task,
+                "current/active task selection",
+            )
+        if focus in {"goal", "general"}:
+            note_entity(
+                "active_goal",
+                situation.active_goal,
+                "current/active goal selection",
+            )
+        if focus == "focus" or focus == "general":
+            if situation.current_focus:
+                known.append(f"current_focus={situation.current_focus}")
+            else:
+                missing.append("current focus")
+
+        required = request.constraints.get("required_fields")
+        if isinstance(required, list):
+            for field_name in required:
+                if not isinstance(field_name, str):
+                    continue
+                if field_name == "active_project" and situation.active_project is None:
+                    missing.append("active_project")
+                elif field_name == "active_task" and situation.active_task is None:
+                    missing.append("active_task")
+                elif field_name == "active_goal" and situation.active_goal is None:
+                    missing.append("active_goal")
+                elif field_name == "options" and not request.constraints.get("options"):
+                    missing.append("decision options")
+                elif field_name == "deadline" and "deadline" not in request.constraints:
+                    missing.append("deadline")
+
+        # Deduplicate while preserving order.
+        dedup_missing: list[str] = []
+        for item in missing:
+            if item not in dedup_missing:
+                dedup_missing.append(item)
+
+        why = [
+            f"'{item}' is required to answer '{request.question}' without speculation"
+            for item in dedup_missing
+        ]
+
+        if not dedup_missing:
+            return self._build_result(
+                request=request,
+                status="completed",
+                conclusion=(
+                    "No critical information appears missing for this question. "
+                    "Known: "
+                    + ("; ".join(known) if known else "none")
+                    + "."
+                ),
+                confidence=0.7,
+                assumptions=[],
+                evidence=evidence,
+                uncertainties=[],
+                contradictions=[],
+                missing_information=[],
+                decision_factors=why,
+                completed_at=completed_at,
+            )
+
+        return self._build_result(
+            request=request,
+            status="needs_information",
+            conclusion=(
+                "Missing information identified. Known: "
+                + ("; ".join(known) if known else "none")
+                + ". Missing: "
+                + "; ".join(dedup_missing)
+                + "."
+            ),
+            confidence=self.needs_info_confidence,
+            assumptions=[],
+            evidence=evidence,
+            uncertainties=["Answer would require unsupported speculation"],
+            contradictions=[],
+            missing_information=dedup_missing,
+            decision_factors=why,
+            completed_at=completed_at,
+        )

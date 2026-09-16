@@ -566,7 +566,7 @@ def test_grounded_context_reaches_reasoning_and_model(kernel):
         )
     )
     assert result.ok
-    assert result.metadata.get("stage") == "4"
+    assert result.metadata.get("stage") == "5"
     ctx = seen["context"]
     mem_ids = [getattr(m, "memory_id", None) for m in ctx.relevant_memories]
     know_ids = [getattr(k, "knowledge_id", None) for k in ctx.relevant_knowledge]

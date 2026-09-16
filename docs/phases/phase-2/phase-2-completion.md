@@ -2,9 +2,9 @@
 
 ## Status
 
-Phase 2 — Intelligence & Context includes Stages 2A–2I, **Stage 3 Context
-Assembly**, and **Stage 4 Memory & Knowledge Grounding** (live-provider
-limitations from Stage 1 still apply).
+Phase 2 — Intelligence & Context includes Stages 2A–2I, Stage 3 Context
+Assembly, Stage 4 Memory & Knowledge Grounding, and **Stage 5 Reasoning +
+Model Integration** (live-provider limitations from Stage 1 still apply).
 
 ## Stages delivered
 
@@ -21,9 +21,10 @@ limitations from Stage 1 still apply).
 | 2I    | Evaluation, Security Hardening & Closure |
 | 3     | Context Assembly                         |
 | 4     | Memory & Knowledge Grounding             |
+| 5     | Reasoning + Model Integration (hardened) |
 
-See `stage-3-context-assembly.md` and
-`stage-4-memory-knowledge-grounding.md`.
+See `stage-3-context-assembly.md`, `stage-4-memory-knowledge-grounding.md`, and
+`stage-5-reasoning-model-integration.md`.
 
 ## Final architecture
 
@@ -33,17 +34,18 @@ User → ConversationService → IntelligenceOrchestrator
               → MemoryGrounding → MemoryStore
               → KnowledgeGrounding → KnowledgeStore
          → ContextSnapshot
-         → ReasoningEngine → ModelInterface
+         → ReasoningEngine → ReasoningResult
+         → ModelContext (deterministic ModelMessage build)
+         → ModelInterface → ModelResponse
          → IntelligenceResult → ConversationService
          → Learning (bounded experience)
          → Controlled Agency (explicit propose/execute only)
 ```
 
-`ContextService` remains contextual-state authority; `ContextAssembler`
-assembles; grounding only selects existing Memory/Knowledge. Other authorities
-remain separate: Security, Agency, Learning, Identity, Persistence.
+Authorities remain separate: Context, Memory, Knowledge, Reasoning, Model,
+Security, Agency, Learning, Identity, Persistence.
 
-## Intentionally deferred (Phase 3+)
+## Intentionally deferred (Phase 3+ / later Stage 6+)
 
 - Advanced episodic/semantic/procedural memory intelligence
 - Knowledge graphs, RAG, embeddings, vector search

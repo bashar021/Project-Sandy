@@ -1,15 +1,15 @@
-"""Intelligence Orchestrator — Stage 2D/2E/2F pipeline.
+"""Intelligence Orchestrator — Stage 2D–2F / 3–5 pipeline.
 
 Pipeline:
     IntelligenceRequest
             ↓
     Validation
             ↓
-    ContextService → ContextSnapshot   (when injected)
+    ContextAssembler / ContextService → ContextSnapshot
             ↓
-    ReasoningEngine → ReasoningResult  (when injected)
+    ReasoningEngine → ReasoningResult
             ↓
-    ModelMessage(s)
+    ModelContextBuilder → ModelMessage(s)
             ↓
     ModelInterface.generate()
             ↓
@@ -30,13 +30,13 @@ from src.sandy.providers.models import (
     ModelInterface,
     ModelMessage,
     ModelResponse,
-    ModelRole,
 )
 from src.sandy.providers.models.sanitization import sanitize_error_message
 
+from .actions import ActionCandidate
+from .model_context import ModelContextLimits, build_model_messages
 from .requests import IntelligenceRequest, IntelligenceValidationError
 from .results import IntelligenceResult, _safe_orchestration_metadata
-from .actions import ActionCandidate
 
 if TYPE_CHECKING:
     from src.sandy.agency.actions.agency import AgencyService, ActionOutcome, ActionRequest
@@ -58,6 +58,7 @@ class IntelligenceOrchestrator:
         reasoning: ReasoningEngine | None = None,
         learning: LearningService | None = None,
         agency: AgencyService | None = None,
+        model_context_limits: ModelContextLimits | None = None,
     ) -> None:
         if model is None:
             raise TypeError("model is required (inject ModelInterface)")
@@ -67,6 +68,7 @@ class IntelligenceOrchestrator:
         self._reasoning = reasoning
         self._learning = learning
         self._agency = agency
+        self._model_context_limits = model_context_limits or ModelContextLimits()
 
     @property
     def model(self) -> ModelInterface:
@@ -92,8 +94,12 @@ class IntelligenceOrchestrator:
     def agency_service(self) -> AgencyService | None:
         return self._agency
 
+    @property
+    def model_context_limits(self) -> ModelContextLimits:
+        return self._model_context_limits
+
     def process(self, request: IntelligenceRequest) -> IntelligenceResult:
-        """Central intelligence operation (Stages 2C–2F)."""
+        """Central intelligence operation (Stages 2C–5)."""
         if not isinstance(request, IntelligenceRequest):
             return IntelligenceResult.validation_failure(
                 request_id="intel-req-invalid",
@@ -135,11 +141,14 @@ class IntelligenceOrchestrator:
                         pipeline=pipeline,
                         stage=stage,
                         request_id=request.request_id,
-                        extra={"phase": "context"},
+                        extra={
+                            "phase": "context",
+                            "conversation_id": request.conversation_id,
+                        },
                     ),
                 )
 
-        # --- Stage 2E: Reasoning ---
+        # --- Stage 2E / 5: Reasoning ---
         reasoning_result: ReasoningResult | None = None
         if self._reasoning is not None:
             if context_snapshot is None:
@@ -147,19 +156,22 @@ class IntelligenceOrchestrator:
                     request_id=request.request_id,
                     conversation_id=request.conversation_id,
                     error_type="ReasoningError",
-                    error_message="Reasoning requires ContextSnapshot; ContextService not available",
+                    error_message=(
+                        "Reasoning requires ContextSnapshot; "
+                        "ContextService not available"
+                    ),
                     metadata=_safe_orchestration_metadata(
                         pipeline=pipeline,
                         stage=stage,
                         request_id=request.request_id,
-                        extra={"phase": "reasoning"},
+                        extra={
+                            "phase": "reasoning",
+                            "conversation_id": request.conversation_id,
+                        },
                     ),
                 )
             try:
-                from src.sandy.cognition.reasoning.reasoning import (
-                    ReasoningError,
-                    ReasoningRequest,
-                )
+                from src.sandy.cognition.reasoning.reasoning import ReasoningRequest
 
                 reasoning_result = self._reasoning.reason(
                     ReasoningRequest(
@@ -180,7 +192,10 @@ class IntelligenceOrchestrator:
                         pipeline=pipeline,
                         stage=stage,
                         request_id=request.request_id,
-                        extra={"phase": "reasoning"},
+                        extra={
+                            "phase": "reasoning",
+                            "conversation_id": request.conversation_id,
+                        },
                     ),
                 )
 
@@ -196,11 +211,16 @@ class IntelligenceOrchestrator:
                         pipeline=pipeline,
                         stage=stage,
                         request_id=request.request_id,
-                        extra={"phase": "reasoning", "reasoning_status": "failed"},
+                        extra={
+                            "phase": "reasoning",
+                            "reasoning_status": "failed",
+                            "reasoning_id": reasoning_result.reasoning_id,
+                            "conversation_id": request.conversation_id,
+                        },
                     ),
                 )
 
-        # --- Model invocation ---
+        # --- Model invocation (Stage 5 message construction) ---
         messages = self._build_model_messages(
             request, context_snapshot, reasoning_result
         )
@@ -220,6 +240,14 @@ class IntelligenceOrchestrator:
                     stage=stage,
                     request_id=request.request_id,
                     provider=getattr(exc, "provider", None),
+                    extra={
+                        "conversation_id": request.conversation_id,
+                        "reasoning_id": (
+                            reasoning_result.reasoning_id
+                            if reasoning_result is not None
+                            else None
+                        ),
+                    },
                 ),
             )
         except Exception as exc:  # noqa: BLE001
@@ -232,16 +260,26 @@ class IntelligenceOrchestrator:
                     pipeline=pipeline,
                     stage=stage,
                     request_id=request.request_id,
+                    extra={"conversation_id": request.conversation_id},
                 ),
             )
 
         return self._normalize_model_response(
-            request, model_result, stage=stage, pipeline=pipeline
+            request,
+            model_result,
+            stage=stage,
+            pipeline=pipeline,
+            reasoning_id=(
+                reasoning_result.reasoning_id if reasoning_result is not None else None
+            ),
         )
 
     def _pipeline_labels(self) -> tuple[str, str]:
         if self._assembler is not None:
-            if getattr(self._assembler, "has_grounding", False):
+            has_grounding = getattr(self._assembler, "has_grounding", False)
+            if has_grounding and self._reasoning is not None:
+                return "5", "intelligence"
+            if has_grounding:
                 return "4", "intelligence"
             return "3", "intelligence"
         if self._context is not None and self._reasoning is not None:
@@ -267,49 +305,13 @@ class IntelligenceOrchestrator:
         context: ContextSnapshot | None,
         reasoning: ReasoningResult | None,
     ) -> list[ModelMessage]:
-        """
-        Minimal provider-neutral transformation.
-
-        Does not dump full Sandy state, security internals, or credentials.
-        """
-        system_parts: list[str] = []
-        if reasoning is not None and (reasoning.conclusion or "").strip():
-            system_parts.append(
-                f"Reasoning ({reasoning.mode}/{reasoning.status}): "
-                f"{reasoning.conclusion.strip()}"
-            )
-        if context is not None and isinstance(context.identity, dict):
-            identity_label = (
-                context.identity.get("name")
-                or context.identity.get("identity_id")
-            )
-            if identity_label:
-                system_parts.append(f"Identity: {identity_label}")
-
-        messages: list[ModelMessage] = []
-        if system_parts:
-            messages.append(
-                ModelMessage(
-                    role=ModelRole.SYSTEM,
-                    content="\n".join(system_parts),
-                )
-            )
-
-        # Prefer short-term conversation turns from ContextSnapshot when present.
-        if context is not None and context.recent_conversation:
-            for turn in context.recent_conversation:
-                role = str(getattr(turn, "role", "user")).strip().lower()
-                content = str(getattr(turn, "content", "") or "")
-                if not content.strip():
-                    continue
-                if role not in {"system", "user", "assistant", "tool"}:
-                    role = "user"
-                messages.append(ModelMessage(role=role, content=content))
-        else:
-            messages.append(
-                ModelMessage(role=ModelRole.USER, content=request.input_text)
-            )
-        return messages
+        """Stage 5 deterministic model-facing representation."""
+        return build_model_messages(
+            request,
+            context,
+            reasoning,
+            limits=self._model_context_limits,
+        )
 
     def _normalize_model_response(
         self,
@@ -318,8 +320,13 @@ class IntelligenceOrchestrator:
         *,
         stage: str,
         pipeline: str,
+        reasoning_id: str | None = None,
     ) -> IntelligenceResult:
         assert request.request_id is not None
+        safe_extra = {
+            "conversation_id": request.conversation_id,
+            "reasoning_id": reasoning_id,
+        }
 
         if not isinstance(model_result, ModelResponse):
             return IntelligenceResult.model_failure(
@@ -328,7 +335,10 @@ class IntelligenceOrchestrator:
                 error_type="ModelInvalidResponseError",
                 error_message="Model returned an unsupported response type",
                 metadata=_safe_orchestration_metadata(
-                    pipeline=pipeline, stage=stage, request_id=request.request_id
+                    pipeline=pipeline,
+                    stage=stage,
+                    request_id=request.request_id,
+                    extra=safe_extra,
                 ),
             )
 
@@ -350,6 +360,7 @@ class IntelligenceOrchestrator:
                     request_id=request.request_id,
                     provider=model_result.provider,
                     model=model_result.model,
+                    extra=safe_extra,
                 ),
             )
 
@@ -364,6 +375,7 @@ class IntelligenceOrchestrator:
                 request_id=request.request_id,
                 provider=model_result.provider,
                 model=model_result.model,
+                extra=safe_extra,
             ),
         )
 
@@ -390,8 +402,6 @@ class IntelligenceOrchestrator:
         if not isinstance(requested_by, str) or not requested_by.strip():
             raise ValueError("requested_by must be a non-empty trusted principal id")
 
-        # Reject attempts to smuggle privileged identity via candidate text.
-        # Principal authority is ONLY requested_by → Agency/Security.
         intent = self._agency.create_intent(
             candidate.description,
             candidate.action_type,
@@ -440,7 +450,6 @@ class IntelligenceOrchestrator:
                         "outcome_id": getattr(outcome, "outcome_id", None),
                         "executed": bool(getattr(outcome, "executed", False)),
                         "success": bool(outcome.success),
-                        # No model text / secrets.
                     },
                 )
             except Exception:  # noqa: BLE001 — learning must not reverse action outcome

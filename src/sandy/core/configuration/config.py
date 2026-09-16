@@ -112,6 +112,15 @@ class SandyConfig:
     model_max_retries: int = 0
     ollama_base_url: str = "http://127.0.0.1:11434"
 
+    # Phase 2 Stage 5 — deterministic model-facing context budgets.
+    model_context_max_system_chars: int = 8000
+    model_context_max_message_chars: int = 4000
+    model_context_max_history_messages: int = 20
+    model_context_max_memory_items: int = 5
+    model_context_max_knowledge_items: int = 5
+    model_context_max_list_items: int = 5
+    model_context_max_field_chars: int = 800
+
 
 def get_config() -> SandyConfig:
     """

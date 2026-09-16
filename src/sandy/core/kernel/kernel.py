@@ -28,6 +28,7 @@ from src.sandy.self.personality.personality import PersonalityService
 from src.sandy.cognition.planning.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from src.sandy.cognition.reasoning.reasoning import ReasoningEngine, ReasoningStore
 from src.sandy.cognition.orchestration import IntelligenceOrchestrator
+from src.sandy.cognition.orchestration.model_context import ModelContextLimits
 from src.sandy.security.authorization.security import SecurityService
 from src.sandy.infrastructure.persistence.state import SandyState
 
@@ -330,7 +331,7 @@ def create_kernel(
         ),
     )
 
-    # Stage 2D–2H + Stage 3/4: shared dependencies injected into orchestrator.
+    # Stage 2D–2H + Stage 3–5: shared dependencies injected into orchestrator.
     intelligence = IntelligenceOrchestrator(
         model=model,
         context=context,
@@ -338,6 +339,15 @@ def create_kernel(
         reasoning=reasoning,
         learning=learning,
         agency=agency,
+        model_context_limits=ModelContextLimits(
+            max_system_chars=config.model_context_max_system_chars,
+            max_message_chars=config.model_context_max_message_chars,
+            max_history_messages=config.model_context_max_history_messages,
+            max_memory_items=config.model_context_max_memory_items,
+            max_knowledge_items=config.model_context_max_knowledge_items,
+            max_list_items=config.model_context_max_list_items,
+            max_field_chars=config.model_context_max_field_chars,
+        ),
     )
     conversation.intelligence = intelligence
     conversation.learning = learning

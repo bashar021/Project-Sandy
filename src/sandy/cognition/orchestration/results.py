@@ -52,6 +52,8 @@ def _safe_orchestration_metadata(
             "secret",
         }
         for key, value in extra.items():
+            if value is None:
+                continue
             lowered = key.lower()
             if lowered in forbidden or any(
                 part in lowered for part in ("key", "secret", "token", "password")

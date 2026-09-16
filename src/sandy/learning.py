@@ -767,7 +767,8 @@ class LearningService:
         """
         Explicit correction workflow:
 
-        user correction → learning signal → review → accept → durable update.
+        user correction → learning signal → authorization → review/accept
+        → atomic durable update → applied.
 
         Ordinary conversation does not call this. Only an explicit correction
         (correction=True / this API) mutates durable Memory / Knowledge.
@@ -781,25 +782,19 @@ class LearningService:
         if existing is None:
             raise LearningError(f"Unknown memory: {memory_id}")
 
-        knowledge_item = None
-        if knowledge_id is not None:
+        # Prefer explicit knowledge_id; otherwise follow memory linkage.
+        target_knowledge_id = knowledge_id or existing.related_knowledge_id
+        if target_knowledge_id is not None:
             if self.knowledge is None:
                 raise LearningError(
                     "Knowledge store is required to correct related knowledge"
                 )
-            knowledge_item = self.knowledge.recall(knowledge_id)
+            knowledge_item = self.knowledge.recall(target_knowledge_id)
             if knowledge_item is None:
-                raise LearningError(f"Unknown knowledge: {knowledge_id}")
-
-        description = (
-            f"Explicit user correction for memory {memory_id}: "
-            f"{corrected_content.strip()}"
-        )
-        experience, signal = self.record_correction(description, source=source)
-        self.review_signal(signal.learning_signal_id)
-        self.accept_signal(signal.learning_signal_id)
+                raise LearningError(f"Unknown knowledge: {target_knowledge_id}")
 
         actor = principal_id or "user-primary"
+        # Authorize before accepting — denied actors must not leave accepted signals.
         if self.security_service is not None:
             decision = self.security_service.authorize(
                 actor, "apply_learning", "learning_signal"
@@ -815,36 +810,92 @@ class LearningService:
                 )
                 raise LearningError(decision.reason)
 
+        description = (
+            f"Explicit user correction for memory {memory_id}: "
+            f"{corrected_content.strip()}"
+        )
+        experience, signal = self.record_correction(description, source=source)
+        self.review_signal(signal.learning_signal_id)
+        self.accept_signal(signal.learning_signal_id)
+
         previous_content = existing.content
-        archive = self.memory.remember(
-            memory_type=existing.memory_type,
-            content=previous_content,
-            source=existing.source,
-            status=MEMORY_STATUS_SUPERSEDED,
-            superseded_by=existing.memory_id,
-            related_knowledge_id=existing.related_knowledge_id,
-        )
-        updated_ok = self.memory.update(
-            memory_id,
-            corrected_content.strip(),
-            source=MEMORY_SOURCE_USER_CORRECTION,
-            related_knowledge_id=knowledge_id or existing.related_knowledge_id,
-        )
-        if not updated_ok:
-            raise LearningError(f"Failed to update memory: {memory_id}")
+        corrected = corrected_content.strip()
+        archive_id = f"memory-{uuid4().hex}"
+        now = _now()
+        related_id = target_knowledge_id or existing.related_knowledge_id
 
-        updated_knowledge = None
-        if knowledge_id is not None and self.knowledge is not None:
-            self.knowledge.update(knowledge_id, corrected_content.strip())
-            updated_knowledge = self.knowledge.recall(knowledge_id)
+        try:
+            with self.state.transaction() as tx:
+                tx.execute(
+                    """
+                    INSERT INTO memories (
+                        memory_id, memory_type, content, created_at,
+                        status, source, updated_at, superseded_by,
+                        related_knowledge_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        archive_id,
+                        existing.memory_type,
+                        previous_content,
+                        now,
+                        MEMORY_STATUS_SUPERSEDED,
+                        existing.source,
+                        now,
+                        existing.memory_id,
+                        existing.related_knowledge_id,
+                    ),
+                )
+                tx.execute(
+                    """
+                    UPDATE memories
+                    SET content = ?,
+                        source = ?,
+                        related_knowledge_id = ?,
+                        updated_at = ?
+                    WHERE memory_id = ?
+                    """,
+                    (
+                        corrected,
+                        MEMORY_SOURCE_USER_CORRECTION,
+                        related_id,
+                        now,
+                        memory_id,
+                    ),
+                )
+                if target_knowledge_id is not None:
+                    tx.execute(
+                        """
+                        UPDATE knowledge
+                        SET content = ?, updated_at = ?
+                        WHERE knowledge_id = ?
+                        """,
+                        (corrected, now, target_knowledge_id),
+                    )
+                tx.execute(
+                    """
+                    UPDATE learning_signals
+                    SET status = ?, applied_reference = ?, updated_at = ?
+                    WHERE learning_signal_id = ?
+                    """,
+                    ("applied", memory_id, now, signal.learning_signal_id),
+                )
+        except Exception as exc:  # noqa: BLE001
+            # Leave signal accepted but not applied — do not partial-commit durables.
+            raise LearningError(
+                f"Correction durable update failed atomically: {exc}"
+            ) from exc
 
-        applied = self.signals.update_status(
-            signal.learning_signal_id,
-            "applied",
-            applied_reference=memory_id,
-        )
+        applied = self.signals.get(signal.learning_signal_id)
+        assert applied is not None and applied.status == "applied"
         refreshed = self.memory.recall(memory_id)
         assert refreshed is not None
+        archive = self.memory.recall(archive_id)
+        updated_knowledge = (
+            self.knowledge.recall(target_knowledge_id)
+            if target_knowledge_id is not None and self.knowledge is not None
+            else None
+        )
         return CorrectionResult(
             experience=experience,
             signal=applied,

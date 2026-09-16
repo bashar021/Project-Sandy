@@ -1831,6 +1831,48 @@ class AgencyService:
                 risk_level=capability.risk_level,
                 approval_satisfied=approval_satisfied,
             )
+        # Align preview with Security control plane when wired.
+        if self.security_service is not None:
+            try:
+                principal_id = self.security_service.resolve_established_principal(
+                    action.requested_by
+                )
+            except Exception as exc:  # noqa: BLE001
+                return PermissionResult(
+                    allowed=False,
+                    reason=str(exc),
+                    requires_approval=action.approval_required,
+                    capability_id=capability.capability_id,
+                    risk_level=capability.risk_level,
+                    approval_satisfied=approval_satisfied,
+                )
+            approvals = [
+                item
+                for item in self.store.list_approvals(action_id)
+                if item.status == "approved"
+            ]
+            latest_approval = approvals[-1] if approvals else None
+            security_decision = self.security_service.authorize_action_execution(
+                principal_id=principal_id,
+                action_id=action.action_id,
+                capability_id=action.capability_id,
+                capability_enabled=bool(capability.enabled),
+                approval_required=action.approval_required,
+                approval_status=action.approval_status,
+                approval_action_id=(
+                    latest_approval.action_id if latest_approval else None
+                ),
+                capability_registered=action.capability_id in self._executors,
+            )
+            if not security_decision.allowed:
+                return PermissionResult(
+                    allowed=False,
+                    reason=security_decision.reason,
+                    requires_approval=action.approval_required,
+                    capability_id=capability.capability_id,
+                    risk_level=capability.risk_level,
+                    approval_satisfied=approval_satisfied,
+                )
         return PermissionResult(
             allowed=True,
             reason="Permission granted",
@@ -1876,10 +1918,33 @@ class AgencyService:
         action = self._require_action(action_id)
         if action.status not in {"proposed", "awaiting_approval"}:
             raise AgencyError(f"Cannot approve from status: {action.status}")
+        authority = approved_by
+        if self.security_service is not None:
+            try:
+                authority = self.security_service.normalize_action_authority(
+                    approved_by,
+                    allow_privileged=self.allow_privileged_authority,
+                )
+                decision = self.security_service.authorize(
+                    authority, "approve", "action"
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise AgencyError(str(exc)) from exc
+            if not decision.allowed:
+                self.security_service.record_event(
+                    "authorization_denied",
+                    reason=decision.reason,
+                    principal_id=authority,
+                    resource="action",
+                    operation="approve",
+                    action_id=action_id,
+                    decision="denied",
+                )
+                raise AgencyError(decision.reason)
         self.store.create_approval(
             action_id,
             "approved",
-            approved_by=approved_by,
+            approved_by=authority,
             reason=reason or "Approved",
         )
         updated = self.store.update_action_status(
@@ -1890,7 +1955,7 @@ class AgencyService:
         self.store.add_event(
             action_id,
             "approval_granted",
-            {"approved_by": approved_by, "reason": reason or "Approved"},
+            {"approved_by": authority, "reason": reason or "Approved"},
         )
         return updated
 
@@ -1904,10 +1969,24 @@ class AgencyService:
         action = self._require_action(action_id)
         if action.status not in {"proposed", "awaiting_approval"}:
             raise AgencyError(f"Cannot deny from status: {action.status}")
+        authority = approved_by
+        if self.security_service is not None:
+            try:
+                authority = self.security_service.normalize_action_authority(
+                    approved_by,
+                    allow_privileged=self.allow_privileged_authority,
+                )
+                decision = self.security_service.authorize(
+                    authority, "approve", "action"
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise AgencyError(str(exc)) from exc
+            if not decision.allowed:
+                raise AgencyError(decision.reason)
         self.store.create_approval(
             action_id,
             "denied",
-            approved_by=approved_by,
+            approved_by=authority,
             reason=reason or "Denied",
         )
         updated = self.store.update_action_status(
@@ -1918,7 +1997,7 @@ class AgencyService:
         self.store.add_event(
             action_id,
             "approval_denied",
-            {"approved_by": approved_by, "reason": reason or "Denied"},
+            {"approved_by": authority, "reason": reason or "Denied"},
         )
         return updated
 

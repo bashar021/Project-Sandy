@@ -1171,6 +1171,7 @@ class SecurityService:
         if actor.principal_type == "agent":
             raise SecurityError("Agents cannot register agent principals")
         principal_id = f"agent:{agent_id}"
+        created_new = False
         if self.get_principal(principal_id) is None:
             self._bootstrap_create_principal(
                 principal_id,
@@ -1179,27 +1180,32 @@ class SecurityService:
                 trust_level="standard",
                 source="agent_registration",
             )
+            created_new = True
         else:
             existing = self.get_principal(principal_id)
             if existing is not None and existing.trust_level in {"system", "trusted"}:
                 raise SecurityError("Agent principal has illegal privileged trust")
-        for capability_id in allowed_capability_ids:
-            if not capability_id or ":" in capability_id and not capability_id.startswith(
-                "capability:"
-            ):
-                # allow raw capability ids only
-                pass
-            if capability_id == "*" or capability_id == "capability":
-                raise SecurityError("Wildcard agent capabilities are not permitted")
-            self._bootstrap_grant_permission(
-                principal_id,
-                "execute",
-                f"capability:{capability_id}",
-                source="agent_registration",
-            )
+        # Bootstrap capability grants only on first registration.
+        # Re-running registration must NOT restore revoked execute grants.
+        if created_new:
+            for capability_id in allowed_capability_ids:
+                if not capability_id:
+                    continue
+                if capability_id == "*" or capability_id == "capability":
+                    raise SecurityError("Wildcard agent capabilities are not permitted")
+                self._bootstrap_grant_permission(
+                    principal_id,
+                    "execute",
+                    f"capability:{capability_id}",
+                    source="agent_registration",
+                )
         self.record_event(
-            "principal_created",
-            reason=f"Registered agent principal {principal_id}",
+            "principal_created" if created_new else "authorization_requested",
+            reason=(
+                f"Registered agent principal {principal_id}"
+                if created_new
+                else f"Agent principal already registered: {principal_id}"
+            ),
             principal_id=actor_principal_id,
             resource=principal_id,
             operation="create",

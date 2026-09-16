@@ -1,3 +1,5 @@
+"""Conversation orchestration — persistence + intelligence path (Stage 2F)."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,12 +11,18 @@ from src.sandy.cognition.context.conversation import (
     ConversationMessage,
     ConversationStore,
 )
+from src.sandy.cognition.orchestration import (
+    IntelligenceOrchestrator,
+    IntelligenceRequest,
+    IntelligenceResult,
+    IntelligenceStatus,
+    new_intelligence_request_id,
+)
 from src.sandy.providers.models import (
     ModelError,
     ModelInterface,
-    ModelMessage,
-    ModelResponse,
-    ModelStatus,
+    ModelProviderError,
+    ModelTimeoutError,
 )
 
 if TYPE_CHECKING:
@@ -30,10 +38,17 @@ class ConversationTurnResult:
     assistant_message: ConversationMessage
     response: str
     interaction_context: Any | None = None
+    request_id: str | None = None
+    intelligence_result: IntelligenceResult | None = None
 
 
 class ConversationService:
-    """Orchestrates conversation persistence, short-term context, and the model."""
+    """
+    Owns conversation persistence.
+
+    Stage 2F: delegates intelligence to IntelligenceOrchestrator.
+    Does not assemble context, run reasoning, or call provider SDKs.
+    """
 
     def __init__(
         self,
@@ -41,11 +56,13 @@ class ConversationService:
         model: ModelInterface,
         context_window: int = 20,
         personality_service: PersonalityService | None = None,
+        intelligence: IntelligenceOrchestrator | None = None,
     ) -> None:
         self.store = store
         self.model = model
         self.context_window = context_window
         self.personality_service = personality_service
+        self.intelligence = intelligence
 
     def create_conversation(
         self,
@@ -84,18 +101,21 @@ class ConversationService:
         user_content: str,
     ) -> ConversationTurnResult:
         """
-        Process one conversational turn.
+        Process one conversational turn via IntelligenceOrchestrator.
 
         Failure policy:
         - Empty/whitespace input is rejected and not persisted.
-        - User message is persisted before the model is called.
-        - If the model fails, no assistant message is stored and the error
-          propagates so the failure remains observable.
+        - User message is persisted before intelligence is called.
+        - On intelligence failure, no assistant message is stored.
         """
         if not isinstance(user_content, str) or not user_content.strip():
             raise ConversationError("Message content must be non-empty")
 
-        # Ensure conversation exists before writing.
+        if self.intelligence is None:
+            raise ConversationError(
+                "IntelligenceOrchestrator is required for conversation turns"
+            )
+
         self.store.require_conversation(conversation_id)
 
         user_message = self.store.add_message(
@@ -104,28 +124,28 @@ class ConversationService:
             content=user_content,
         )
 
-        recent = self.build_short_term_context(conversation_id)
-        model_messages = [
-            ModelMessage(role=message.role, content=message.content)
-            for message in recent
-        ]
         interaction_context = self.build_interaction_context(conversation_id)
+        request_id = new_intelligence_request_id()
+        request = IntelligenceRequest(
+            input_text=user_content,
+            conversation_id=conversation_id,
+            request_id=request_id,
+            interaction_context=interaction_context,
+        )
 
         try:
-            model_result = self.model.generate(
-                model_messages,
-                interaction_context=interaction_context,
-            )
+            result = self.intelligence.process(request)
         except ModelError:
-            # User message remains; no fake assistant reply is written.
             raise
         except Exception:
-            # Unexpected provider leakage — still fail closed without assistant write.
             raise
 
-        response_text = _extract_response_text(model_result)
-        if not response_text.strip():
-            raise ConversationError("Model returned an empty response")
+        if not result.ok:
+            self._raise_intelligence_failure(result)
+
+        response_text = result.response_text.strip()
+        if not response_text:
+            raise ConversationError("Intelligence returned an empty response")
 
         assistant_message = self.store.add_message(
             conversation_id=conversation_id,
@@ -139,18 +159,22 @@ class ConversationService:
             assistant_message=assistant_message,
             response=response_text,
             interaction_context=interaction_context,
+            request_id=request_id,
+            intelligence_result=result,
         )
 
-
-def _extract_response_text(model_result: ModelResponse | str) -> str:
-    """Accept ModelResponse (preferred) or legacy plain string."""
-    if isinstance(model_result, ModelResponse):
-        if model_result.status != ModelStatus.SUCCESS:
-            raise ConversationError(
-                model_result.error_message
-                or f"Model returned status {model_result.status.value}"
-            )
-        return model_result.content
-    if isinstance(model_result, str):
-        return model_result
-    raise ConversationError("Model returned an unsupported response type")
+    @staticmethod
+    def _raise_intelligence_failure(result: IntelligenceResult) -> None:
+        message = result.error_message or f"Intelligence status={result.status.value}"
+        provider = (
+            result.model_response.provider
+            if result.model_response is not None
+            else None
+        )
+        if result.status == IntelligenceStatus.MODEL_FAILURE:
+            if result.error_type == "ModelTimeoutError":
+                raise ModelTimeoutError(message, provider=provider)
+            raise ModelProviderError(message, provider=provider)
+        if result.status == IntelligenceStatus.VALIDATION_FAILURE:
+            raise ConversationError(message)
+        raise ConversationError(message)

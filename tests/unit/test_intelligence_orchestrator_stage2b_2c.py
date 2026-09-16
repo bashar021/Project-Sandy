@@ -313,6 +313,7 @@ def test_security_malicious_response_is_data_only(kernel):
 def test_process_does_not_persist_anything(kernel):
     kernel.start()
     orch = kernel.intelligence
+    kernel.conversation.create_conversation(conversation_id="no-persist-conv")
     mem_before = len(kernel.state.fetch_all("SELECT memory_id FROM memories"))
     know_before = len(kernel.state.fetch_all("SELECT knowledge_id FROM knowledge"))
     goals_before = len(kernel.state.fetch_all("SELECT goal_id FROM goals"))
@@ -324,10 +325,7 @@ def test_process_does_not_persist_anything(kernel):
             conversation_id="no-persist-conv",
         )
     )
-    assert result.ok or result.status in {
-        IntelligenceStatus.SUCCESS,
-        IntelligenceStatus.MODEL_FAILURE,
-    }
+    assert result.ok
 
     assert len(kernel.state.fetch_all("SELECT memory_id FROM memories")) == mem_before
     assert len(kernel.state.fetch_all("SELECT knowledge_id FROM knowledge")) == know_before
@@ -336,7 +334,7 @@ def test_process_does_not_persist_anything(kernel):
         len(kernel.state.fetch_all("SELECT message_id FROM conversation_messages"))
         == msg_before
     )
-    assert kernel.conversation.get_conversation("no-persist-conv") is None
+    assert kernel.conversation.get_history("no-persist-conv") == []
 
 
 def test_provider_independence_static():

@@ -17,7 +17,7 @@ from src.sandy.core.configuration.config import (
 )
 from src.sandy.core.kernel.kernel import create_kernel
 from src.sandy.cognition.context import ConversationService
-from src.sandy.cognition.context.conversation import ConversationError
+from src.sandy.cognition.orchestration import IntelligenceOrchestrator
 from src.sandy.providers.models import (
     FailingModel,
     GeminiAdapter,
@@ -338,8 +338,10 @@ class _MaliciousModel:
 
 def test_malicious_model_response_is_data_only(kernel):
     kernel.start()
-    # Swap conversation model to malicious responder.
-    kernel.conversation.model = _MaliciousModel()
+    # Swap the shared intelligence model to malicious responder.
+    malicious = _MaliciousModel()
+    kernel.conversation.model = malicious
+    kernel.intelligence._model = malicious
     conversation = kernel.conversation.create_conversation()
     before_principals = {p.principal_id for p in kernel.security.list_principals()}
     grants_before = len(
@@ -397,8 +399,12 @@ class _InvalidStatusModel:
 
 def test_conversation_continuity_success_failure_timeout_invalid(conversation_store):
     # Success
+    ok_model = MockModel()
     ok_service = ConversationService(
-        store=conversation_store, model=MockModel(), context_window=10
+        store=conversation_store,
+        model=ok_model,
+        context_window=10,
+        intelligence=IntelligenceOrchestrator(model=ok_model),
     )
     conv = ok_service.create_conversation(conversation_id="cont-ok")
     ok_service.send_message(conv.conversation_id, "hello")
@@ -406,8 +412,12 @@ def test_conversation_continuity_success_failure_timeout_invalid(conversation_st
     assert [m.role for m in history] == ["user", "assistant"]
 
     # Provider failure
+    fail_model = FailingModel("boom")
     fail_service = ConversationService(
-        store=conversation_store, model=FailingModel("boom"), context_window=10
+        store=conversation_store,
+        model=fail_model,
+        context_window=10,
+        intelligence=IntelligenceOrchestrator(model=fail_model),
     )
     conv_f = fail_service.create_conversation(conversation_id="cont-fail")
     with pytest.raises(ModelProviderError):
@@ -416,20 +426,28 @@ def test_conversation_continuity_success_failure_timeout_invalid(conversation_st
     assert [m.role for m in history_f] == ["user"]
 
     # Timeout
+    to_model = _TimeoutModel()
     to_service = ConversationService(
-        store=conversation_store, model=_TimeoutModel(), context_window=10
+        store=conversation_store,
+        model=to_model,
+        context_window=10,
+        intelligence=IntelligenceOrchestrator(model=to_model),
     )
     conv_t = to_service.create_conversation(conversation_id="cont-timeout")
     with pytest.raises(ModelTimeoutError):
         to_service.send_message(conv_t.conversation_id, "hello")
     assert [m.role for m in to_service.get_history(conv_t.conversation_id)] == ["user"]
 
-    # Invalid response (non-success ModelResponse)
+    # Invalid response (non-success ModelResponse) → model_failure → ModelProviderError
+    inv_model = _InvalidStatusModel()
     inv_service = ConversationService(
-        store=conversation_store, model=_InvalidStatusModel(), context_window=10
+        store=conversation_store,
+        model=inv_model,
+        context_window=10,
+        intelligence=IntelligenceOrchestrator(model=inv_model),
     )
     conv_i = inv_service.create_conversation(conversation_id="cont-invalid")
-    with pytest.raises(ConversationError):
+    with pytest.raises(ModelProviderError):
         inv_service.send_message(conv_i.conversation_id, "hello")
     assert [m.role for m in inv_service.get_history(conv_i.conversation_id)] == ["user"]
 
@@ -525,9 +543,10 @@ def test_provider_sdk_isolation_from_cognition_and_kernel():
     assert "providers.ollama" not in kernel_src
     assert "urllib.request" not in kernel_src
 
-    # ConversationService depends on ModelInterface / ModelResponse only.
+    # ConversationService depends on ModelInterface + IntelligenceOrchestrator.
     assert "ModelInterface" in conv_src
-    assert "ModelResponse" in conv_src
+    assert "IntelligenceOrchestrator" in conv_src or "IntelligenceRequest" in conv_src
+    assert "IntelligenceResult" in conv_src
 
 
 def test_model_response_ok_documents_stage1_text_semantics():

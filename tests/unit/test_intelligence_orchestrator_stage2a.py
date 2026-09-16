@@ -142,6 +142,7 @@ def test_orchestrator_does_not_modify_security_or_agency(kernel):
     grants_before = len(
         kernel.state.fetch_all("SELECT grant_id FROM security_permissions")
     )
+    kernel.conversation.create_conversation(conversation_id="intel-sec")
 
     result = orch.process(
         IntelligenceRequest(
@@ -157,8 +158,9 @@ def test_orchestrator_does_not_modify_security_or_agency(kernel):
     )
     assert before_principals == after_principals
     assert grants_before == grants_after
-    # Orchestrator does not write conversation messages in Stage 2A.
-    assert kernel.conversation.get_conversation("intel-sec") is None
+    # Orchestrator does not write conversation messages.
+    history = kernel.conversation.get_history("intel-sec")
+    assert history == []
 
 
 def test_kernel_owns_intelligence_orchestrator(kernel):

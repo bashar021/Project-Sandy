@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from src.sandy.cognition.context import ConversationService
+from src.sandy.cognition.orchestration import IntelligenceOrchestrator
 from src.sandy.providers.models import (
     FailingModel,
     GeminiAdapter,
@@ -228,8 +229,12 @@ def test_retry_skips_auth_and_retries_provider_error():
 
 
 def test_conversation_uses_normalized_response(conversation_store):
+    model = MockModel()
     service = ConversationService(
-        store=conversation_store, model=MockModel(), context_window=10
+        store=conversation_store,
+        model=model,
+        context_window=10,
+        intelligence=IntelligenceOrchestrator(model=model),
     )
     conversation = service.create_conversation()
     result = service.send_message(conversation.conversation_id, "Hello")

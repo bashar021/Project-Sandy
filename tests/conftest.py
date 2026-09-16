@@ -17,6 +17,7 @@ from src.sandy.core.kernel import SandyKernel, create_kernel
 from src.sandy.cognition.learning import LearningService
 from src.sandy.cognition.memory import MemoryStore
 from src.sandy.providers.models import MockModel
+from src.sandy.cognition.orchestration import IntelligenceOrchestrator
 from src.sandy.perception.text import PerceptionService
 from src.sandy.self.personality import PersonalityService
 from src.sandy.cognition.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
@@ -75,11 +76,13 @@ def conversation_service(
     conversation_store: ConversationStore,
     personality_service: PersonalityService,
 ) -> ConversationService:
+    model = MockModel()
     return ConversationService(
         store=conversation_store,
-        model=MockModel(),
+        model=model,
         context_window=3,
         personality_service=personality_service,
+        intelligence=IntelligenceOrchestrator(model=model),
     )
 
 

@@ -194,11 +194,13 @@ def create_kernel(
         # SandyConfig is authoritative; ModelProviderConfig is derived from it.
         model = create_model_provider(model_provider_config_from_sandy(config))
 
+    # Conversation created first; intelligence wired after Context/Reasoning exist.
     conversation = ConversationService(
         store=conversation_store,
         model=model,
         context_window=config.conversation_context_window,
         personality_service=personality,
+        intelligence=None,
     )
 
     goals = GoalsService(
@@ -304,9 +306,13 @@ def create_kernel(
     )
     context.initialize()
 
-    # Stage 2A: Intelligence Orchestrator receives shared ModelInterface.
-    # ConversationService → ModelInterface path remains for Stage 2F cutover.
-    intelligence = IntelligenceOrchestrator(model=model)
+    # Stage 2D–2F: shared model + context + reasoning injected into orchestrator.
+    intelligence = IntelligenceOrchestrator(
+        model=model,
+        context=context,
+        reasoning=reasoning,
+    )
+    conversation.intelligence = intelligence
 
     return SandyKernel(
         config=config,

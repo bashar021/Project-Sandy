@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import atexit
+
+from .kernel import create_kernel
+
+
+def main() -> None:
+    sandy = create_kernel()
+    sandy.start()
+    atexit.register(sandy.shutdown)
+
+    print()
+    print("Sandy is ready.")
+    print("Commands: /remember <text> | /memories | /search <query> | exit")
+    print()
+
+    session_id = None
+
+    while True:
+        try:
+            user_input = input("You: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nGoodbye.")
+            break
+
+        if not user_input:
+            continue
+
+        if user_input.lower() in {"exit", "quit"}:
+            print("Goodbye.")
+            break
+
+        if user_input.startswith("/remember "):
+            content = user_input[len("/remember "):].strip()
+
+            if not content:
+                print("Sandy: Please provide something to remember.")
+                continue
+
+            memory = sandy.memory.remember(
+                memory_type="fact",
+                content=content,
+                source="user",
+            )
+
+            print(f"Sandy: Memory saved ({memory.memory_id}).")
+            continue
+
+        if user_input == "/memories":
+            memories = sandy.memory.recall_all(include_superseded=False)
+
+            if not memories:
+                print("Sandy: I have no active memories.")
+                continue
+
+            print("Sandy: My active memories:")
+            for memory in memories:
+                print(f"- [{memory.memory_id}] {memory.content}")
+
+            continue
+
+        if user_input.startswith("/search "):
+            query = user_input[len("/search "):].strip()
+
+            if not query:
+                print("Sandy: Please provide a search query.")
+                continue
+
+            matches = sandy.memory.search_relevant(query, limit=5)
+
+            if not matches:
+                print("Sandy: I found no relevant memories.")
+                continue
+
+            print("Sandy: Relevant memories:")
+            for match in matches:
+                print(
+                    f"- [{match.memory.memory_id}] "
+                    f"{match.memory.content} "
+                    f"(score={match.score}, "
+                    f"matched={', '.join(match.matched_terms)})"
+                )
+
+            continue
+
+        try:
+            result = sandy.interaction.handle_text(
+                user_input,
+                session_id=session_id,
+                create_session=session_id is None,
+                create_conversation=True,
+            )
+
+            session_id = result.session_id
+
+            if result.status == "responded":
+                print(f"Sandy: {result.rendered_text}")
+            else:
+                print(f"Sandy: [interaction {result.status}]")
+                if result.error:
+                    print(f"Error: {result.error}")
+
+        except Exception as exc:
+            print(f"Sandy: [error] {exc}")
+
+
+if __name__ == "__main__":
+    main()

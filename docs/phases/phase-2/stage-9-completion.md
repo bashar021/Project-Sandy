@@ -44,6 +44,11 @@ See `tests/unit/test_final_state_identity_and_acceptance.py`.
 4. Closed remaining Phase 2 gaps (backup multi-entity, correlate_request, scenarios).
 5. Final-state identity contract + provider independence verification.
 6. Verified Phase 1 exit criteria still hold.
+7. **Real-world behavior hardening** (post-completion red-team): response
+   validation, untrusted grounding presentation, reasoning identity/person/
+   capability focus, memory project conflict detection.
+
+See `phase-2-real-world-behavior-audit.md`.
 
 ## 4. Pipeline preserved
 
@@ -52,8 +57,9 @@ User → Interface → Perception → Conversation
   → IntelligenceOrchestrator
   → Context Assembly (+ Memory/Knowledge grounding)
   → Reasoning
-  → Model Context (includes Identity contract)
+  → Model Context (includes Identity contract + answer policy)
   → ModelInterface → Provider
+  → ResponseValidation (lightweight; authority-aware)
   → IntelligenceResult → Response
   → (explicit) Action Intelligence → Agency → Security → Approval → Outcome
   → Learning

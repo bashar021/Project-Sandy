@@ -199,7 +199,7 @@ def test_pipeline_calls_model_once_with_user_message_and_context():
     # Identity contract is always injected (even without ContextSnapshot).
     assert len(messages) == 2
     assert messages[0].role == ModelRole.SYSTEM
-    assert "You are operating as Sandy" in messages[0].content
+    assert "You are Sandy" in messages[0].content
     assert messages[1].role == ModelRole.USER
     assert messages[1].content == "Hello Sandy"
     assert result.status == IntelligenceStatus.SUCCESS

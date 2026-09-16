@@ -14,6 +14,7 @@ from .requests import (
     IntelligenceValidationError,
     new_intelligence_request_id,
 )
+from .response_validation import ResponseValidationResult, validate_model_response
 from .results import IntelligenceResult, IntelligenceStatus
 
 __all__ = [
@@ -28,6 +29,8 @@ __all__ = [
     "IntelligenceStatus",
     "IntelligenceValidationError",
     "ModelContextLimits",
+    "ResponseValidationResult",
     "build_model_messages",
     "new_intelligence_request_id",
+    "validate_model_response",
 ]

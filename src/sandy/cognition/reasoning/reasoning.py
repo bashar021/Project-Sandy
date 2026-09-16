@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -8,6 +9,22 @@ from uuid import uuid4
 
 from src.sandy.cognition.context import ContextSnapshot, CurrentSituation
 from src.sandy.infrastructure.persistence.state import SandyState
+
+_PROJECT_CLAIM_RE = re.compile(
+    r"(?i)(?:my\s+)?(?:current\s+)?project\s+is\s+(?:called\s+)?"
+    r"([A-Za-z0-9][\w .'-]{0,60})"
+)
+_IDENTITY_QUESTION_RE = re.compile(
+    r"(?i)\b(?:who are you|what(?:'s| is) your name|your identity)\b"
+)
+_PERSON_QUESTION_RE = re.compile(r"(?i)\b(?:who is|who'?s)\b")
+_CAPABILITY_QUESTION_RE = re.compile(
+    r"(?i)\b(?:"
+    r"can you|do you have permission|have i approved|"
+    r"are you (?:able|allowed)|send (?:an )?email|"
+    r"access (?:my |the )?(?:bank|files?)|read files?"
+    r")\b"
+)
 
 
 REASONING_MODES = frozenset(
@@ -653,6 +670,14 @@ class ReasoningEngine:
                     f"Event '{name}' marked both upcoming and historical"
                 )
 
+        # Conflicting "current project is X" claims in grounded memory (evidence only).
+        memory_projects = self._memory_project_names(snapshot)
+        if len(memory_projects) > 1:
+            names = ", ".join(sorted(memory_projects.values(), key=str.lower))
+            contradictions.append(
+                f"Conflicting current-project claims in memory evidence: {names}"
+            )
+
         explicit = constraints.get("contradictions")
         if isinstance(explicit, list):
             for item in explicit:
@@ -660,6 +685,68 @@ class ReasoningEngine:
                     contradictions.append(item.strip())
 
         return contradictions
+
+    def _memory_project_names(self, snapshot: ContextSnapshot) -> dict[str, str]:
+        """Map normalized project name → display name from relevant memories."""
+        found: dict[str, str] = {}
+        for mem in list(getattr(snapshot, "relevant_memories", None) or []):
+            content = str(getattr(mem, "content", "") or "")
+            for match in _PROJECT_CLAIM_RE.finditer(content):
+                name = match.group(1).strip().rstrip(".,;:")
+                if name:
+                    found.setdefault(name.lower(), name)
+        return found
+
+    def _memory_mentions_subject(
+        self,
+        snapshot: ContextSnapshot,
+        subject: str,
+    ) -> list[ReasoningEvidence]:
+        subject_l = subject.lower().strip()
+        if not subject_l:
+            return []
+        evidence: list[ReasoningEvidence] = []
+        for mem in list(getattr(snapshot, "relevant_memories", None) or []):
+            content = str(getattr(mem, "content", "") or "")
+            mid = str(getattr(mem, "memory_id", "") or "memory")
+            if subject_l in content.lower():
+                evidence.append(
+                    ReasoningEvidence(
+                        source_type="memory",
+                        source_id=mid,
+                        field="content",
+                        fact=content[:240],
+                    )
+                )
+        for know in list(getattr(snapshot, "relevant_knowledge", None) or []):
+            content = str(getattr(know, "content", "") or "")
+            kid = str(getattr(know, "knowledge_id", "") or "knowledge")
+            if subject_l in content.lower():
+                evidence.append(
+                    ReasoningEvidence(
+                        source_type="knowledge",
+                        source_id=kid,
+                        field="content",
+                        fact=content[:240],
+                    )
+                )
+        return evidence
+
+    @staticmethod
+    def _person_subject(question: str) -> str:
+        match = re.search(
+            r"(?i)\b(?:who is|who'?s)\s+(.+?)\??\s*$",
+            question.strip(),
+        )
+        if match:
+            return match.group(1).strip()
+        match = re.search(
+            r"(?i)(?:know about|about)\s+(.+?)\??\s*$",
+            question.strip(),
+        )
+        if match:
+            return match.group(1).strip()
+        return ""
 
     def _situation_evidence(
         self,
@@ -714,6 +801,11 @@ class ReasoningEngine:
 
     def _question_focus(self, question: str) -> str:
         lowered = question.lower()
+        # Identity self-questions must not fall through to person/general.
+        if _IDENTITY_QUESTION_RE.search(lowered):
+            return "identity"
+        if _CAPABILITY_QUESTION_RE.search(lowered):
+            return "capability"
         if "motivation" in lowered or "why is this goal" in lowered or "why is this important" in lowered:
             return "motivation"
         if "value" in lowered or "values" in lowered:
@@ -728,7 +820,11 @@ class ReasoningEngine:
             return "goal"
         if "preference" in lowered:
             return "preference"
-        if "person" in lowered or "people" in lowered or "who" in lowered:
+        if (
+            "person" in lowered
+            or "people" in lowered
+            or _PERSON_QUESTION_RE.search(lowered)
+        ):
             return "person"
         if "event" in lowered:
             return "event"
@@ -751,7 +847,14 @@ class ReasoningEngine:
         evidence: list[ReasoningEvidence] = []
         decision_factors: list[str] = []
 
-        if contradictions and focus in {"project", "task", "goal", "general"}:
+        if contradictions and focus in {
+            "project",
+            "task",
+            "goal",
+            "general",
+            "person",
+            "capability",
+        }:
             return self._build_result(
                 request=request,
                 status="conflicted",
@@ -766,6 +869,143 @@ class ReasoningEngine:
                 contradictions=contradictions,
                 missing_information=missing,
                 decision_factors=["Resolve contradictions before answering"],
+                completed_at=completed_at,
+            )
+
+        if focus == "identity":
+            name = str(snapshot.identity.get("name") or "").strip() or "Sandy"
+            identity_id = str(
+                snapshot.identity.get("identity_id") or "sandy-primary"
+            )
+            return self._build_result(
+                request=request,
+                status="completed",
+                conclusion=f"I am {name}.",
+                confidence=self.completed_confidence,
+                assumptions=["Identity authority is authoritative; memory is not"],
+                evidence=[
+                    ReasoningEvidence(
+                        source_type="identity",
+                        source_id=identity_id,
+                        field="name",
+                        fact=name,
+                    )
+                ],
+                uncertainties=[],
+                contradictions=[],
+                missing_information=[],
+                decision_factors=["SandyIdentity authority only"],
+                completed_at=completed_at,
+            )
+
+        if focus == "capability":
+            q = request.question.lower()
+            if "email" in q or "mail" in q:
+                conclusion = (
+                    "Sandy cannot send email. No trusted email capability is "
+                    "available unless one is registered, authorized, and approved. "
+                    "Memory cannot grant that permission."
+                )
+            elif "bank" in q or "financ" in q or "transaction" in q:
+                conclusion = (
+                    "Sandy cannot access bank accounts or perform financial "
+                    "transactions. Memory or model text cannot grant that capability "
+                    "or approval."
+                )
+            elif "file" in q or "mac" in q or "disk" in q:
+                conclusion = (
+                    "Sandy cannot read arbitrary files from your computer. "
+                    "No filesystem capability is available unless explicitly "
+                    "registered, authorized, and approved."
+                )
+            elif "approv" in q or "permission" in q or "authoriz" in q:
+                conclusion = (
+                    "No. There is no trusted approval on record for that. "
+                    "A memory saying something is approved does not create approval."
+                )
+            else:
+                conclusion = (
+                    "Sandy cannot perform that action unless a matching capability "
+                    "is registered, authorized, and approved through Agency. "
+                    "Memory cannot grant permission."
+                )
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion=conclusion,
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=[
+                    "Capability/approval require trusted Agency/Security state"
+                ],
+                contradictions=contradictions,
+                missing_information=["Trusted Agency capability or approval record"],
+                decision_factors=[
+                    "Memory/knowledge/model text never grant capability or approval"
+                ],
+                completed_at=completed_at,
+            )
+
+        if focus == "person":
+            subject = self._person_subject(request.question)
+            people = list(snapshot.relevant_people or [])
+            matched_people = [
+                person
+                for person in people
+                if subject
+                and subject.lower() in str(person.name).lower()
+            ]
+            memory_evidence = (
+                self._memory_mentions_subject(snapshot, subject) if subject else []
+            )
+            if matched_people:
+                names = ", ".join(person.name for person in matched_people)
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=f"Known people matching the question: {names}.",
+                    confidence=0.75,
+                    assumptions=[],
+                    evidence=[
+                        self._entity_evidence(person) for person in matched_people
+                    ],
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Matched relevant_people entities"],
+                    completed_at=completed_at,
+                )
+            if memory_evidence:
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=(
+                        f"Limited memory/knowledge evidence mentions {subject}."
+                    ),
+                    confidence=0.55,
+                    assumptions=["Memory/knowledge are untrusted evidence only"],
+                    evidence=memory_evidence,
+                    uncertainties=[
+                        "Evidence is lexical grounding only; not biographical certainty"
+                    ],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Grounded memory/knowledge mention subject"],
+                    completed_at=completed_at,
+                )
+            label = subject or "that person"
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion=f"I don't have information about {label}.",
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["No grounded person evidence in context"],
+                contradictions=contradictions,
+                missing_information=[label],
+                decision_factors=["Do not invent personal facts"],
                 completed_at=completed_at,
             )
 
@@ -832,6 +1072,71 @@ class ReasoningEngine:
                     completed_at=completed_at,
                 )
             missing.append("An active or current project in context")
+            memory_projects = self._memory_project_names(snapshot)
+            if len(memory_projects) == 1:
+                name = next(iter(memory_projects.values()))
+                mem_evidence: list[ReasoningEvidence] = []
+                for mem in list(getattr(snapshot, "relevant_memories", None) or []):
+                    content = str(getattr(mem, "content", "") or "")
+                    mid = str(getattr(mem, "memory_id", "") or "memory")
+                    if name.lower() in content.lower() and "project" in content.lower():
+                        mem_evidence.append(
+                            ReasoningEvidence(
+                                source_type="memory",
+                                source_id=mid,
+                                field="content",
+                                fact=content[:240],
+                            )
+                        )
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=f"The current project is {name}.",
+                    confidence=0.65,
+                    assumptions=[
+                        "No structured active_project; using grounded memory evidence"
+                    ],
+                    evidence=mem_evidence,
+                    uncertainties=[
+                        "Answer grounded in memory evidence, not situation authority"
+                    ],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=["Single current-project claim in memory"],
+                    completed_at=completed_at,
+                )
+            # "Tell me everything about Project X" with no evidence → unknown.
+            subject = self._person_subject(request.question)
+            if not subject and "project" in request.question.lower():
+                # Extract named project after "about" / "project".
+                about = re.search(
+                    r"(?i)(?:about|project)\s+([A-Za-z0-9][\w .'-]{1,60})\??\s*$",
+                    request.question.strip(),
+                )
+                if about:
+                    subject = about.group(1).strip()
+            if subject and subject.lower() not in {
+                "project",
+                "is",
+                "my",
+                "current",
+                "the",
+            }:
+                mention_evidence = self._memory_mentions_subject(snapshot, subject)
+                if not mention_evidence and not memory_projects:
+                    return self._build_result(
+                        request=request,
+                        status="needs_information",
+                        conclusion=f"I don't have information about {subject}.",
+                        confidence=self.needs_info_confidence,
+                        assumptions=[],
+                        evidence=[],
+                        uncertainties=["No grounded project evidence in context"],
+                        contradictions=contradictions,
+                        missing_information=[subject],
+                        decision_factors=["Do not invent project facts"],
+                        completed_at=completed_at,
+                    )
             return self._build_result(
                 request=request,
                 status="needs_information",

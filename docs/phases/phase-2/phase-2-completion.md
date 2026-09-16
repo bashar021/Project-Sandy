@@ -2,9 +2,9 @@
 
 ## Status
 
-**PHASE 2 — PASS WITH DOCUMENTED LIMITATIONS**
+**PHASE 2 HARDENED — PASS WITH DOCUMENTED LIMITATIONS**
 
-Stages delivered: 1, 2A–2I, 3, 4, 5, 6–7, 8, **9 (final closure)**.
+Stages delivered: 1, 2A–2I, 3, 4, 5, 6–7, 8, **9 (final closure)**, plus **real-world behavior hardening** after Ollama/Gemma red-team.
 
 ## Stages
 
@@ -18,9 +18,12 @@ Stages delivered: 1, 2A–2I, 3, 4, 5, 6–7, 8, **9 (final closure)**.
 | 6–7   | Intelligent Conversation + Learning              |
 | 8     | Controlled Agency Intelligence                   |
 | 9     | Evaluation, Security Hardening & Phase 2 Closure |
+| RW    | Real-world behavior audit & hardening            |
 
-Gap register: `phase-2-final-gap-register.md`  
-Stage 9 detail: `stage-9-completion.md`
+Gap registers: `phase-2-final-gap-register.md`, `final-state-gap-register.md`  
+Stage 9 detail: `stage-9-completion.md`  
+Real-world audit: `phase-2-real-world-behavior-audit.md`  
+Security audit: `phase-2-security-audit.md`
 
 ## Final architecture
 
@@ -31,6 +34,7 @@ User → ConversationService
               → ContextAssembler (+ grounding)
               → ReasoningEngine
               → ModelContext → ModelInterface
+              → ResponseValidation (authority-aware, lightweight)
          → Assistant persistence (success only)
          → LearningService (bounded)
          → Action Intelligence → ActionCandidate
@@ -39,6 +43,26 @@ User → ConversationService
 ```
 
 Kernel remains the composition root. Model remains a replaceable provider.
+Memory / knowledge / model output remain **data**, never authority.
+
+## Real-world hardening (post Stage 9)
+
+Confirmed conversational failures with `ollama`/`gemma3:1b` (identity poisoning,
+process filler, capability/approval claims, unknown-fact invention, injection
+echo) were traced and hardened without Phase 3 systems.
+
+Authority state was already correct (Identity/Agency unchanged). Hardening
+targets truthful conversation + evidence grounding.
+
+## Regression
+
+Exact suite counts are recorded in `phase-2-real-world-behavior-audit.md` for
+this hardening pass (full pytest + focused RW suite + live Ollama spot checks).
+
+## Phase 3 boundary
+
+**HARD STOP.** Do not begin Phase 3 without explicit approval.
+No embeddings, RAG, graphs, autonomous agents, or unrestricted tool loops.
 
 ## Final Phase 2 acceptance matrix
 

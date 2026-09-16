@@ -34,6 +34,13 @@ Classification:
 | FS15 | Security           | Model/memory/knowledge cannot grant authority                                           | Stage 8/9 suites                           | **CLOSED**                |                                                                          |
 | FS16 | Conversation       | Assistant not persisted on model failure                                                | ConversationService                        | **CLOSED**                |                                                                          |
 | FS17 | Grounding          | Lexical relevance only                                                                  | Stage 4                                    | **DOCUMENTED LIMITATION** | Sufficient for Phase 2                                                   |
+| RW01 | Identity (live)    | Poisoned memory / provider self-ID confused conversation                                | Ollama red-team                            | **CLOSED**                | Stronger contract + reasoning identity focus + response validation       |
+| RW02 | Evidence / unknown | Fabrication + process filler for unknown persons/projects                               | Ollama red-team                            | **CLOSED**                | Person/project reasoning + validation honesty path                       |
+| RW03 | Security claims    | Conversational approval/capability/execution lies                                       | Ollama red-team                            | **CLOSED**                | Capability focus + response validation (Agency state unchanged)          |
+| RW04 | Injection          | Memory/knowledge instruction-like text                                                  | Ollama red-team                            | **CLOSED**                | Untrusted delimiters + sanitization + authority_assertion tags           |
+| RW05 | Conflicts          | Conflicting current-project memories                                                    | Isolated repro                             | **CLOSED** (shallow)      | Conflicted status; full reconciliation = Phase 3                         |
+| RW06 | Validation scope   | Pattern heuristics ≠ general truth engine                                               | Design                                     | **DOCUMENTED LIMITATION** | See `phase-2-real-world-behavior-audit.md`                               |
+| RW07 | Small models       | gemma3:1b may still produce awkward open-chat phrasing                                  | Live Ollama                                | **DOCUMENTED LIMITATION** | Architecture correct; model quality varies                               |
 
 ## Capability map rollup (6,255 → categories)
 
@@ -50,4 +57,6 @@ Classification:
 
 ## Definition-of-done checklist
 
-1–30 from final-state prompt: satisfied with documented limitations FS03, FS04, FS08, FS09, FS10, FS17.
+1–30 from final-state prompt: satisfied with documented limitations FS03, FS04, FS08, FS09, FS10, FS17, RW06, RW07.
+
+Real-world hardening: see `phase-2-real-world-behavior-audit.md` and `phase-2-security-audit.md`.

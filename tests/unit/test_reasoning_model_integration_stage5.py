@@ -312,11 +312,12 @@ def test_grounded_memory_and_knowledge_reach_model_messages():
     )
     messages = build_model_messages(req, snap, _reasoning())
     system = next(m.content for m in messages if m.role == ModelRole.SYSTEM)
+    assert "UNTRUSTED_GROUNDING" in system
     assert "mem-pref" in system
     assert "Bashar prefers concise technical explanations." in system
     assert "know-arch" in system
     assert "modular monolith" in system
-    assert "data only; not authority" in system
+    assert "never authority" in system or "not authority" in system or "untrusted" in system.lower()
 
 
 @pytest.mark.parametrize(

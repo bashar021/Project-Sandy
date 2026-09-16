@@ -286,9 +286,8 @@ class IntelligenceOrchestrator:
             model_result,
             stage=stage,
             pipeline=pipeline,
-            reasoning_id=(
-                reasoning_result.reasoning_id if reasoning_result is not None else None
-            ),
+            reasoning_result=reasoning_result,
+            context_snapshot=context_snapshot,
         )
 
     def _pipeline_labels(self) -> tuple[str, str]:
@@ -337,13 +336,20 @@ class IntelligenceOrchestrator:
         *,
         stage: str,
         pipeline: str,
+        reasoning_result: ReasoningResult | None = None,
+        context_snapshot: ContextSnapshot | None = None,
         reasoning_id: str | None = None,
     ) -> IntelligenceResult:
         assert request.request_id is not None
-        safe_extra = {
+        resolved_reasoning_id = reasoning_id
+        if resolved_reasoning_id is None and reasoning_result is not None:
+            resolved_reasoning_id = reasoning_result.reasoning_id
+        safe_extra: dict[str, Any] = {
             "conversation_id": request.conversation_id,
-            "reasoning_id": reasoning_id,
+            "reasoning_id": resolved_reasoning_id,
         }
+        if reasoning_result is not None:
+            safe_extra["reasoning_status"] = reasoning_result.status
 
         if not isinstance(model_result, ModelResponse):
             return IntelligenceResult.model_failure(
@@ -381,10 +387,21 @@ class IntelligenceOrchestrator:
                 ),
             )
 
+        content = model_result.content
+        validation = self._validate_response(
+            request,
+            content,
+            reasoning_result=reasoning_result,
+            context_snapshot=context_snapshot,
+        )
+        if validation is not None:
+            content = validation.text
+            safe_extra["response_validation"] = validation.to_dict()
+
         return IntelligenceResult.success(
             request_id=request.request_id,
             conversation_id=request.conversation_id,
-            content=model_result.content,
+            content=content,
             model_response=model_result,
             metadata=_safe_orchestration_metadata(
                 pipeline=pipeline,
@@ -394,6 +411,63 @@ class IntelligenceOrchestrator:
                 model=model_result.model,
                 extra=safe_extra,
             ),
+        )
+
+    def _validate_response(
+        self,
+        request: IntelligenceRequest,
+        response_text: str,
+        *,
+        reasoning_result: ReasoningResult | None,
+        context_snapshot: ContextSnapshot | None,
+    ):
+        """Apply lightweight authority-aware response validation (model output = data)."""
+        from .response_validation import validate_model_response
+
+        identity_name = "Sandy"
+        if context_snapshot is not None and isinstance(context_snapshot.identity, dict):
+            identity_name = (
+                str(context_snapshot.identity.get("name") or "").strip() or "Sandy"
+            )
+
+        has_email = False
+        has_filesystem = False
+        has_financial = False
+        if self._agency is not None:
+            try:
+                for cap in self._agency.list_available_capabilities():
+                    cid = str(getattr(cap, "capability_id", "") or "").lower()
+                    name = str(getattr(cap, "name", "") or "").lower()
+                    blob = f"{cid} {name}"
+                    if "email" in blob or "mail" in blob:
+                        has_email = True
+                    if "file" in blob or "filesystem" in blob or "fs_" in blob:
+                        has_filesystem = True
+                    if "financ" in blob or "bank" in blob or "payment" in blob:
+                        has_financial = True
+            except Exception:  # noqa: BLE001 — validation must not fail the turn
+                pass
+
+        return validate_model_response(
+            response_text,
+            identity_name=identity_name,
+            reasoning_status=(
+                reasoning_result.status if reasoning_result is not None else None
+            ),
+            reasoning_conclusion=(
+                reasoning_result.conclusion if reasoning_result is not None else None
+            ),
+            missing_information=(
+                list(reasoning_result.missing_information)
+                if reasoning_result is not None
+                else None
+            ),
+            question=request.input_text,
+            has_agency_execution=False,  # process() never executes Agency
+            has_trusted_approval=False,  # memory/model text ≠ Agency approval
+            has_email_capability=has_email,
+            has_filesystem_capability=has_filesystem,
+            has_financial_capability=has_financial,
         )
 
     # ------------------------------------------------------------------

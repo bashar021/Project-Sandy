@@ -18,7 +18,13 @@ from ..errors import (
 from ..messages import ModelMessage, ModelRole
 from ..observability import ModelCallRecorder, stamp_completed
 from ..responses import ModelResponse, ModelStatus, ModelUsage
-from .base import call_with_retries, run_with_timeout, status_for_exception
+from ..sanitization import safe_exception_diagnostic, sanitize_error_message
+from .base import (
+    call_with_retries,
+    run_with_timeout,
+    status_for_exception,
+    validate_generation_input,
+)
 
 if TYPE_CHECKING:
     from src.sandy.self.personality.personality import InteractionContext
@@ -62,7 +68,10 @@ def _default_gemini_generate(
             provider="gemini",
         ) from exc
 
-    client = genai.Client(api_key=api_key)
+    timeout_seconds = float(options.get("timeout_seconds") or 30.0)
+    # google-genai HttpOptions.timeout is in milliseconds.
+    http_options = types.HttpOptions(timeout=int(timeout_seconds * 1000))
+    client = genai.Client(api_key=api_key, http_options=http_options)
     config_kwargs: dict[str, Any] = {
         "temperature": options.get("temperature"),
         "max_output_tokens": options.get("max_tokens"),
@@ -81,17 +90,17 @@ def _default_gemini_generate(
             else None,
         )
     except Exception as exc:  # noqa: BLE001 — translate at boundary
-        raise _translate_gemini_exception(exc) from exc
+        raise _translate_gemini_exception(exc) from None
 
     text = getattr(response, "text", None)
     if not text:
         # Fallback extract
         try:
             text = response.candidates[0].content.parts[0].text  # type: ignore[index]
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             raise ModelInvalidResponseError(
                 "Gemini returned no text content", provider="gemini"
-            ) from exc
+            ) from None
     usage_meta = getattr(response, "usage_metadata", None)
     usage = None
     if usage_meta is not None:
@@ -109,19 +118,21 @@ def _default_gemini_generate(
 
 
 def _translate_gemini_exception(exc: Exception) -> ModelError:
+    """Map Gemini SDK exceptions to normalized errors without leaking secrets."""
     name = type(exc).__name__.lower()
-    message = str(exc)
-    # Never include raw credential material; message is provider text only.
+    # Sanitize before classification so secret material never enters ModelError.
+    message = sanitize_error_message(str(exc))
+    diagnostic = safe_exception_diagnostic(exc, provider="gemini")
     lowered = message.lower()
     if "api key" in lowered or "unauthenticated" in lowered or "401" in lowered:
-        return ModelAuthenticationError(message[:300], provider="gemini")
+        return ModelAuthenticationError(diagnostic, provider="gemini")
     if "429" in lowered or "rate" in lowered or "quota" in lowered:
-        return ModelRateLimitError(message[:300], provider="gemini")
+        return ModelRateLimitError(diagnostic, provider="gemini")
     if "timeout" in lowered or "timed out" in lowered:
-        return ModelTimeoutError(message[:300], provider="gemini")
+        return ModelTimeoutError(diagnostic, provider="gemini")
     if "invalid" in name or "parse" in lowered:
-        return ModelInvalidResponseError(message[:300], provider="gemini")
-    return ModelProviderError(message[:300], provider="gemini")
+        return ModelInvalidResponseError(diagnostic, provider="gemini")
+    return ModelProviderError(diagnostic, provider="gemini")
 
 
 class GeminiAdapter:
@@ -152,6 +163,24 @@ class GeminiAdapter:
         started = time.monotonic()
         request_meta = {"message_count": len(messages)}
 
+        try:
+            validate_generation_input(
+                messages, self.config, provider=self.provider_name
+            )
+        except Exception as exc:
+            if self.recorder is not None:
+                self.recorder.record(
+                    stamp_completed(
+                        provider=self.provider_name,
+                        model=self.model_name,
+                        status=status_for_exception(exc),
+                        started_monotonic=started,
+                        error_type=type(exc).__name__,
+                        metadata=request_meta,
+                    )
+                )
+            raise
+
         def _call() -> dict[str, Any]:
             contents = _messages_to_gemini_contents(messages)
             if not contents:
@@ -164,6 +193,7 @@ class GeminiAdapter:
                 "model_name": self.config.model_name,
                 "temperature": self.config.temperature,
                 "max_tokens": self.config.max_tokens,
+                "timeout_seconds": self.config.timeout_seconds,
                 "system_instruction": _system_instruction(messages),
             }
             return self._generate_fn(contents, options)

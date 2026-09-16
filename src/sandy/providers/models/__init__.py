@@ -4,6 +4,7 @@ from .configuration import (
     ModelProviderConfig,
     gemini_api_key_from_env,
     load_model_provider_config,
+    model_provider_config_from_sandy,
 )
 from .errors import (
     ModelAuthenticationError,
@@ -48,5 +49,6 @@ __all__ = [
     "create_model_provider",
     "gemini_api_key_from_env",
     "load_model_provider_config",
+    "model_provider_config_from_sandy",
     "normalize_role",
 ]

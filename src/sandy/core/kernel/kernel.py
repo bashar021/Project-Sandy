@@ -15,7 +15,7 @@ from src.sandy.cognition.knowledge.knowledge import KnowledgeStore
 from src.sandy.cognition.learning.learning import LearningService
 from src.sandy.cognition.memory.memory import MemoryStore
 from src.sandy.providers.models import ModelInterface, create_model_provider
-from src.sandy.providers.models.configuration import load_model_provider_config
+from src.sandy.providers.models.configuration import model_provider_config_from_sandy
 from src.sandy.perception.text.perception import PerceptionService
 from src.sandy.infrastructure.persistence.persistence import PersistenceService, RecoveryStatus
 from src.sandy.self.personality.personality import PersonalityService
@@ -188,17 +188,8 @@ def create_kernel(
     personality.initialize()
 
     if model is None:
-        model = create_model_provider(
-            load_model_provider_config(
-                provider=config.model_provider,
-                model_name=config.model_name,
-                temperature=config.model_temperature,
-                max_tokens=config.model_max_tokens,
-                timeout_seconds=config.model_timeout,
-                max_retries=config.model_max_retries,
-                ollama_base_url=config.ollama_base_url,
-            )
-        )
+        # SandyConfig is authoritative; ModelProviderConfig is derived from it.
+        model = create_model_provider(model_provider_config_from_sandy(config))
 
     conversation = ConversationService(
         store=conversation_store,

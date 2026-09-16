@@ -336,3 +336,96 @@ Deterministic foundation is implemented, tested, and regression-safe. Live provi
 ## 19. Recommended Next Step
 
 Proceed to **Phase 2 Stage 2 — Intelligence Orchestration** (single controlled intelligent interaction path). Do not implement it in this Stage 1 change set.
+
+---
+
+## Stage 1 Gap Closure / Hardening
+
+Post-audit hardening pass over the Stage 1 foundation. Architecture preserved; Stage 2 not started.
+
+### Hardening baseline → final
+
+|                 | Count                             |
+| --------------- | --------------------------------- |
+| Baseline before | 385 passed, 2 skipped             |
+| After hardening | 406 passed, 2 skipped             |
+| New tests       | +21 deterministic hardening tests |
+
+### 1. Configuration normalization — VERIFIED
+
+- `SandyConfig` is the authoritative application configuration source (sole env interpreter via `get_config()`).
+- `ModelProviderConfig` remains a provider-layer value object.
+- Conversion path: `SandyConfig` → `model_provider_config_from_sandy()` → factory.
+- `load_model_provider_config()` overlays optional kwargs onto `SandyConfig` and no longer re-parses env independently.
+- Kernel uses `model_provider_config_from_sandy(config)`.
+- `GEMINI_API_KEY` is not stored on either dataclass.
+
+### 2. Environment validation — VERIFIED
+
+- Malformed `MODEL_TEMPERATURE` / `MODEL_MAX_TOKENS` / `MODEL_TIMEOUT` / `MODEL_MAX_RETRIES` raise `ConfigurationError` naming the field.
+- No raw unexplained `ValueError` from `get_config()` for these fields.
+- Secrets are not included in configuration error text.
+
+### 3. Timeout semantics — VERIFIED
+
+- `run_with_timeout` uses `ThreadPoolExecutor.shutdown(wait=False, cancel_futures=True)` so the **caller** returns near the configured timeout.
+- Distinguishes caller-facing timeout vs. inability to forcibly kill provider threads.
+- Ollama keeps native urllib timeout; Gemini default path passes `HttpOptions(timeout=ms)`.
+- Tests prove elapsed time ≪ simulated provider delay and recorder status `timeout`.
+
+### 4. Retry behavior — VERIFIED
+
+- `max_retries=0` ⇒ 1 attempt; `max_retries=N` ⇒ at most `N+1` attempts.
+- Retries: transient `ModelProviderError` / `ModelTimeoutError`.
+- Never retries: auth, rate limit, invalid response, configuration errors.
+
+### 5. Provider error sanitization — VERIFIED
+
+- Central `sanitization.py`: redacts bearer tokens, API key shapes, Authorization headers, known test secret literals.
+- Gemini exception translation uses sanitized diagnostics only (`from None` — no raw SDK chaining into messages).
+- Ollama HTTP/URL errors sanitized before `ModelProviderError`.
+
+### 6. Observability privacy — VERIFIED
+
+- `sanitize_metadata` drops credential-like keys and forbidden keys (`prompt`, `response`, `messages`, etc.).
+- Recorder applies central sanitization; tests assert secrets/prompts/responses absent.
+
+### 7. Security boundary tests — VERIFIED
+
+- Existing chat-injection security test retained.
+- Added malicious `ModelResponse` text test: grant/approve/execute language remains data; principals/permissions/approvals unchanged.
+
+### 8. Conversation failure/timeout continuity — VERIFIED
+
+| Case             | User msg | Assistant msg |
+| ---------------- | -------- | ------------- |
+| Success          | yes      | yes           |
+| Provider failure | yes      | no            |
+| Timeout          | yes      | no            |
+| Invalid response | yes      | no            |
+
+### 9. Kernel/provider wiring verification — VERIFIED
+
+- `SandyConfig(model_provider=mock|failing|ollama)` → `create_kernel` → correct adapter class.
+- Gemini wired via factory + injected `generate_fn` / api_key (no live API).
+
+### 10. Provider isolation — VERIFIED
+
+- Static assertions: `ConversationService` and `Kernel` do not import Gemini SDK or Ollama HTTP modules.
+
+### Remaining limitations
+
+| Item                          | Status                                                          |
+| ----------------------------- | --------------------------------------------------------------- |
+| Live Gemini                   | NOT VERIFIED                                                    |
+| Live Ollama / Gemma 3 1B      | NOT VERIFIED                                                    |
+| Forcible kill of provider I/O | DEFERRED (not possible safely in threads; native timeouts used) |
+| Stage 2 orchestration         | DEFERRED                                                        |
+| Routing / RAG / self-training | DEFERRED                                                        |
+
+### Hardening acceptance
+
+```text
+Stage 1 hardening: PASS WITH LIMITATIONS
+(limitations = live providers not verified in this environment)
+```

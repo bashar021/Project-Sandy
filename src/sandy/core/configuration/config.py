@@ -2,6 +2,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+class ConfigurationError(Exception):
+    """Invalid application configuration (e.g. malformed environment variables)."""
+
+    def __init__(self, message: str, *, field: str | None = None) -> None:
+        super().__init__(message)
+        self.field = field
+
+
 def _default_project_root() -> Path:
     """Resolve repository root regardless of configuration module depth."""
     here = Path(__file__).resolve()
@@ -12,6 +20,35 @@ def _default_project_root() -> Path:
             return parent
     # src/sandy/core/configuration/config.py → parents[4] == repo root
     return here.parents[4]
+
+
+def _env_raw(name: str) -> str | None:
+    import os
+
+    value = os.environ.get(name)
+    if value is None or not str(value).strip():
+        return None
+    return str(value).strip()
+
+
+def _parse_env_float(name: str, raw: str) -> float:
+    try:
+        return float(raw)
+    except ValueError:
+        raise ConfigurationError(
+            f"Invalid {name}={raw!r}; expected a floating-point number",
+            field=name,
+        ) from None
+
+
+def _parse_env_int(name: str, raw: str) -> int:
+    try:
+        return int(raw)
+    except ValueError:
+        raise ConfigurationError(
+            f"Invalid {name}={raw!r}; expected an integer",
+            field=name,
+        ) from None
 
 
 @dataclass(frozen=True)
@@ -65,6 +102,8 @@ class SandyConfig:
     # Phase 2 Stage 1 — Model provider foundation.
     # Credentials (GEMINI_API_KEY) are read from the environment only and are
     # never stored on SandyConfig / SQLite / logs.
+    # SandyConfig is the authoritative application configuration source;
+    # ModelProviderConfig is derived from these fields.
     model_provider: str = "mock"
     model_name: str = ""
     model_temperature: float = 0.7
@@ -75,28 +114,25 @@ class SandyConfig:
 
 
 def get_config() -> SandyConfig:
-    """Load SandyConfig, overlaying model settings from environment when set."""
-    import os
+    """
+    Load SandyConfig, overlaying model settings from environment when set.
 
-    def env(name: str) -> str | None:
-        value = os.environ.get(name)
-        if value is None or not str(value).strip():
-            return None
-        return str(value).strip()
-
+    This is the sole environment interpreter for model settings. Malformed
+    numeric env values raise ``ConfigurationError`` (not raw ``ValueError``).
+    """
     overrides: dict = {}
-    if env("MODEL_PROVIDER") is not None:
-        overrides["model_provider"] = env("MODEL_PROVIDER")
-    if env("MODEL_NAME") is not None:
-        overrides["model_name"] = env("MODEL_NAME")
-    if env("MODEL_TEMPERATURE") is not None:
-        overrides["model_temperature"] = float(env("MODEL_TEMPERATURE"))  # type: ignore[arg-type]
-    if env("MODEL_MAX_TOKENS") is not None:
-        overrides["model_max_tokens"] = int(env("MODEL_MAX_TOKENS"))  # type: ignore[arg-type]
-    if env("MODEL_TIMEOUT") is not None:
-        overrides["model_timeout"] = float(env("MODEL_TIMEOUT"))  # type: ignore[arg-type]
-    if env("MODEL_MAX_RETRIES") is not None:
-        overrides["model_max_retries"] = int(env("MODEL_MAX_RETRIES"))  # type: ignore[arg-type]
-    if env("OLLAMA_BASE_URL") is not None:
-        overrides["ollama_base_url"] = env("OLLAMA_BASE_URL")
+    if (value := _env_raw("MODEL_PROVIDER")) is not None:
+        overrides["model_provider"] = value
+    if (value := _env_raw("MODEL_NAME")) is not None:
+        overrides["model_name"] = value
+    if (value := _env_raw("MODEL_TEMPERATURE")) is not None:
+        overrides["model_temperature"] = _parse_env_float("MODEL_TEMPERATURE", value)
+    if (value := _env_raw("MODEL_MAX_TOKENS")) is not None:
+        overrides["model_max_tokens"] = _parse_env_int("MODEL_MAX_TOKENS", value)
+    if (value := _env_raw("MODEL_TIMEOUT")) is not None:
+        overrides["model_timeout"] = _parse_env_float("MODEL_TIMEOUT", value)
+    if (value := _env_raw("MODEL_MAX_RETRIES")) is not None:
+        overrides["model_max_retries"] = _parse_env_int("MODEL_MAX_RETRIES", value)
+    if (value := _env_raw("OLLAMA_BASE_URL")) is not None:
+        overrides["ollama_base_url"] = value
     return SandyConfig(**overrides)

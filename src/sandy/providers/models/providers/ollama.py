@@ -18,7 +18,13 @@ from ..errors import (
 from ..messages import ModelMessage, ModelRole
 from ..observability import ModelCallRecorder, stamp_completed
 from ..responses import ModelResponse, ModelStatus, ModelUsage
-from .base import call_with_retries, run_with_timeout, status_for_exception
+from ..sanitization import safe_exception_diagnostic, sanitize_error_message
+from .base import (
+    call_with_retries,
+    run_with_timeout,
+    status_for_exception,
+    validate_generation_input,
+)
 
 if TYPE_CHECKING:
     from src.sandy.self.personality.personality import InteractionContext
@@ -48,27 +54,36 @@ def _default_ollama_post(
         method="POST",
     )
     try:
+        # Native network timeout — primary termination for HTTP I/O.
         with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
             body = response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        detail = sanitize_error_message(
+            exc.read().decode("utf-8", errors="replace")
+        )
         raise ModelProviderError(
             f"Ollama HTTP {exc.code}: {detail}", provider="ollama"
-        ) from exc
+        ) from None
     except urllib.error.URLError as exc:
+        reason = sanitize_error_message(str(getattr(exc, "reason", exc)))
         raise ModelProviderError(
-            f"Ollama connection failed: {exc.reason}", provider="ollama"
-        ) from exc
-    except TimeoutError as exc:
+            f"Ollama connection failed: {reason}", provider="ollama"
+        ) from None
+    except TimeoutError:
         raise ModelTimeoutError(
             "Ollama request timed out", provider="ollama"
-        ) from exc
+        ) from None
+    except Exception as exc:  # noqa: BLE001
+        raise ModelProviderError(
+            safe_exception_diagnostic(exc, provider="ollama"),
+            provider="ollama",
+        ) from None
     try:
         return json.loads(body)
-    except json.JSONDecodeError as exc:
+    except json.JSONDecodeError:
         raise ModelInvalidResponseError(
             "Ollama returned non-JSON response", provider="ollama"
-        ) from exc
+        ) from None
 
 
 class OllamaAdapter:
@@ -99,6 +114,24 @@ class OllamaAdapter:
         started = time.monotonic()
         request_meta = {"message_count": len(messages)}
 
+        try:
+            validate_generation_input(
+                messages, self.config, provider=self.provider_name
+            )
+        except Exception as exc:
+            if self.recorder is not None:
+                self.recorder.record(
+                    stamp_completed(
+                        provider=self.provider_name,
+                        model=self.model_name,
+                        status=status_for_exception(exc),
+                        started_monotonic=started,
+                        error_type=type(exc).__name__,
+                        metadata=request_meta,
+                    )
+                )
+            raise
+
         def _call() -> dict[str, Any]:
             payload = {
                 "model": self.model_name,
@@ -109,6 +142,8 @@ class OllamaAdapter:
                     "num_predict": self.config.max_tokens,
                 },
             }
+            # Native HTTP timeout is the primary bound; caller-facing race below
+            # ensures the public generate() returns near timeout_seconds.
             return self._http_post(
                 self._chat_url, payload, self.config.timeout_seconds
             )

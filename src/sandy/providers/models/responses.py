@@ -67,4 +67,11 @@ class ModelResponse:
 
     @property
     def ok(self) -> bool:
+        """
+        True for a successful Stage 1 *text* generation response.
+
+        Stage 1 requires non-empty text content. This does not preclude future
+        structured / tool / multimodal response shapes; those will extend the
+        contract rather than overload this property's current meaning.
+        """
         return self.status == ModelStatus.SUCCESS and bool(self.content.strip())

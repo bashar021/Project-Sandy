@@ -8,6 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from .responses import ModelStatus
+from .sanitization import sanitize_error_message, sanitize_metadata
 
 
 def _now() -> str:
@@ -42,17 +43,17 @@ class ModelCallRecorder:
         self._records: list[ModelCallRecord] = []
 
     def record(self, record: ModelCallRecord) -> None:
-        # Defense: never accept credential-like keys in metadata.
-        safe_meta = {
-            k: v
-            for k, v in record.metadata.items()
-            if "key" not in k.lower()
-            and "secret" not in k.lower()
-            and "token" not in k.lower()
-            and "authorization" not in k.lower()
-            and "password" not in k.lower()
-        }
-        if safe_meta != record.metadata:
+        """Accept a record after central sanitization of metadata / error fields."""
+        safe_meta = sanitize_metadata(record.metadata)
+        error_type = record.error_type
+        if error_type and any(
+            fragment in error_type.lower()
+            for fragment in ("key", "secret", "token", "password")
+        ):
+            # Keep exception class names; strip accidental secret-bearing strings.
+            error_type = sanitize_error_message(error_type, max_length=120)
+
+        if safe_meta != record.metadata or error_type != record.error_type:
             record = ModelCallRecord(
                 request_id=record.request_id,
                 provider=record.provider,
@@ -63,7 +64,7 @@ class ModelCallRecorder:
                 latency_ms=record.latency_ms,
                 interaction_id=record.interaction_id,
                 usage=record.usage,
-                error_type=record.error_type,
+                error_type=error_type,
                 finish_reason=record.finish_reason,
                 metadata=safe_meta,
             )
@@ -113,5 +114,6 @@ def stamp_completed(
         usage=usage,
         error_type=error_type,
         finish_reason=finish_reason,
-        metadata=dict(metadata or {}),
+        # Central sanitization also runs in recorder.record(); sanitize early too.
+        metadata=sanitize_metadata(metadata),
     )

@@ -9,6 +9,10 @@ from src.sandy.cognition.context.context import ContextService
 from src.sandy.cognition.context.conversation import ConversationStore
 from src.sandy.cognition.context.conversation_service import ConversationService
 from src.sandy.cognition.context.assembly import ContextAssembler, ContextAssemblyLimits
+from src.sandy.cognition.context.grounding import (
+    KnowledgeGroundingService,
+    MemoryGroundingService,
+)
 from src.sandy.cognition.context.world import WorldStore
 from src.sandy.self.goals.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.core.identity.identity import SandyIdentity, load_or_create_identity
@@ -307,10 +311,16 @@ def create_kernel(
     )
     context.initialize()
 
-    # Stage 3: ContextAssembler selects/bounds ContextService output for intelligence.
+    # Stage 4: read-only Memory/Knowledge grounding over existing authorities.
+    memory_grounding = MemoryGroundingService(memory)
+    knowledge_grounding = KnowledgeGroundingService(knowledge)
+
+    # Stage 3/4: ContextAssembler selects/bounds context + grounded memory/knowledge.
     context_assembler = ContextAssembler(
         context,
         knowledge_store=knowledge,
+        memory_grounding=memory_grounding,
+        knowledge_grounding=knowledge_grounding,
         limits=ContextAssemblyLimits(
             max_recent_conversation=config.conversation_context_window,
             max_goals=config.max_context_plans,
@@ -320,7 +330,7 @@ def create_kernel(
         ),
     )
 
-    # Stage 2D–2H + Stage 3: shared dependencies injected into orchestrator.
+    # Stage 2D–2H + Stage 3/4: shared dependencies injected into orchestrator.
     intelligence = IntelligenceOrchestrator(
         model=model,
         context=context,

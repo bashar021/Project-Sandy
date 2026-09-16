@@ -2,9 +2,9 @@
 
 ## Status
 
-Phase 2 — Intelligence & Context is **COMPLETE** through Stage 2I, with
-**Stage 3 Context Assembly** implemented as the structured context layer on
-top of Stage 2D handoff (live-provider limitations from Stage 1 still apply).
+Phase 2 — Intelligence & Context includes Stages 2A–2I, **Stage 3 Context
+Assembly**, and **Stage 4 Memory & Knowledge Grounding** (live-provider
+limitations from Stage 1 still apply).
 
 ## Stages delivered
 
@@ -20,14 +20,19 @@ top of Stage 2D handoff (live-provider limitations from Stage 1 still apply).
 | 2H    | Controlled Agency Integration            |
 | 2I    | Evaluation, Security Hardening & Closure |
 | 3     | Context Assembly                         |
+| 4     | Memory & Knowledge Grounding             |
 
-See `stage-3-context-assembly.md` for Stage 3 details.
+See `stage-3-context-assembly.md` and
+`stage-4-memory-knowledge-grounding.md`.
 
 ## Final architecture
 
 ```text
 User → ConversationService → IntelligenceOrchestrator
-         → ContextAssembler → ContextSnapshot
+         → ContextAssembler
+              → MemoryGrounding → MemoryStore
+              → KnowledgeGrounding → KnowledgeStore
+         → ContextSnapshot
          → ReasoningEngine → ModelInterface
          → IntelligenceResult → ConversationService
          → Learning (bounded experience)
@@ -35,8 +40,8 @@ User → ConversationService → IntelligenceOrchestrator
 ```
 
 `ContextService` remains contextual-state authority; `ContextAssembler`
-selects/bounds/provenance-labels for intelligence. Other authorities remain
-separate: Memory, Knowledge, Security, Agency, Learning, Identity, Persistence.
+assembles; grounding only selects existing Memory/Knowledge. Other authorities
+remain separate: Security, Agency, Learning, Identity, Persistence.
 
 ## Intentionally deferred (Phase 3+)
 

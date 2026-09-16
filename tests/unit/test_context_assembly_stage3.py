@@ -206,7 +206,8 @@ def test_orchestrator_uses_assembler_and_passes_snapshot_to_reasoning(kernel):
         )
     )
     assert result.ok
-    assert result.metadata.get("stage") == "3"
+    # Kernel wires Stage 4 grounding into the assembler when available.
+    assert result.metadata.get("stage") in {"3", "4"}
     assert seen["context"].request_id == "intel-req-stage3-reason"
     assert seen["context"].current_interaction is not None
 

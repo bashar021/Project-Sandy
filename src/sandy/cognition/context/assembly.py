@@ -1,4 +1,4 @@
-"""Stage 3 Context Assembler — deterministic, bounded, read-only assembly."""
+"""Stage 3/4 Context Assembler — deterministic, bounded, read-only assembly."""
 
 from __future__ import annotations
 
@@ -9,6 +9,11 @@ from typing import TYPE_CHECKING, Any
 from src.sandy.cognition.context.context import (
     ContextSnapshot,
     CurrentInteraction,
+)
+from src.sandy.cognition.context.grounding import (
+    KnowledgeGroundingService,
+    MemoryGroundingService,
+    grounding_request_from_intelligence,
 )
 from src.sandy.cognition.orchestration.requests import IntelligenceRequest
 
@@ -88,8 +93,9 @@ class ContextAssembler:
     Assembles a bounded ContextSnapshot for one IntelligenceRequest.
 
     ContextService remains the authority for contextual state.
-    This component only selects, bounds, orders, and labels provenance.
-    It must not persist, mutate domain state, call the model, or execute Agency.
+    Stage 4 Memory/Knowledge grounding services select existing durable
+    information when injected. This component must not persist, mutate domain
+    state, call the model, or execute Agency.
     """
 
     def __init__(
@@ -97,17 +103,36 @@ class ContextAssembler:
         context_service: ContextService,
         *,
         knowledge_store: KnowledgeStore | None = None,
+        memory_grounding: MemoryGroundingService | None = None,
+        knowledge_grounding: KnowledgeGroundingService | None = None,
         limits: ContextAssemblyLimits | None = None,
     ) -> None:
         if context_service is None:
             raise TypeError("context_service is required")
         self._context = context_service
         self._knowledge = knowledge_store
+        self._memory_grounding = memory_grounding
+        self._knowledge_grounding = knowledge_grounding
         self.limits = limits or ContextAssemblyLimits()
 
     @property
     def context_service(self) -> ContextService:
         return self._context
+
+    @property
+    def memory_grounding(self) -> MemoryGroundingService | None:
+        return self._memory_grounding
+
+    @property
+    def knowledge_grounding(self) -> KnowledgeGroundingService | None:
+        return self._knowledge_grounding
+
+    @property
+    def has_grounding(self) -> bool:
+        return (
+            self._memory_grounding is not None
+            or self._knowledge_grounding is not None
+        )
 
     def assemble(self, request: IntelligenceRequest) -> ContextSnapshot:
         """
@@ -118,7 +143,8 @@ class ContextAssembler:
           - conversation-backed snapshot via ContextService
 
         Optional:
-          - knowledge lexical selection (degrades to empty on failure)
+          - MemoryGrounding / KnowledgeGrounding (degrade to empty on failure)
+          - legacy knowledge_store lexical selection when grounding absent
         """
         if not isinstance(request, IntelligenceRequest):
             raise ContextAssemblyError("request must be an IntelligenceRequest")
@@ -129,14 +155,18 @@ class ContextAssembler:
         if not request.input_text or not str(request.input_text).strip():
             raise ContextAssemblyError("input_text is required")
 
+        use_grounding = self.has_grounding
+        # When grounding services own memory selection, skip duplicate ContextService
+        # memory retrieval; conversation/world slices remain required.
+        memory_query = None if use_grounding else request.input_text
         try:
             base = self._context.build_context_snapshot(
                 conversation_id=request.conversation_id,
-                memory_query=request.input_text,
+                memory_query=memory_query,
             )
-        except Exception as exc:  # noqa: BLE001 — required failure
+        except Exception:  # noqa: BLE001 — required failure
             raise ContextAssemblyError(
-                f"Failed to assemble required context: {type(exc).__name__}"
+                "Failed to assemble required context: ContextServiceError"
             ) from None
 
         sources: list[str] = ["identity", "interaction", "conversation", "world"]
@@ -150,21 +180,48 @@ class ContextAssembler:
             sources.append("preference")
         if base.relationship_profile is not None or base.relationships:
             sources.append("relationship")
-        if base.relevant_memories:
-            sources.append("memory")
-
-        knowledge_items = self._select_knowledge(request.input_text)
-        if knowledge_items:
-            sources.append("knowledge")
 
         limits = self.limits
+        grounded_memories: list[Any] = []
+        grounded_knowledge: list[Any] = []
+
+        if use_grounding:
+            grounding_req = grounding_request_from_intelligence(request)
+            if self._memory_grounding is not None:
+                try:
+                    grounded_memories = list(
+                        self._memory_grounding.ground(
+                            grounding_req,
+                            limit=limits.max_memories,
+                        )
+                    )
+                except Exception:  # noqa: BLE001 — optional degradation
+                    grounded_memories = []
+            if self._knowledge_grounding is not None:
+                try:
+                    grounded_knowledge = list(
+                        self._knowledge_grounding.ground(
+                            grounding_req,
+                            limit=limits.max_knowledge_items,
+                        )
+                    )
+                except Exception:  # noqa: BLE001 — optional degradation
+                    grounded_knowledge = []
+        else:
+            grounded_memories = list(base.relevant_memories)
+            grounded_knowledge = self._select_knowledge(request.input_text)
+
+        if grounded_memories:
+            sources.append("memory")
+        if grounded_knowledge:
+            sources.append("knowledge")
+
         interaction = CurrentInteraction(
             input_text=request.input_text,
             request_id=str(request.request_id),
             conversation_id=request.conversation_id,
         )
 
-        # Bound + dedupe collections deterministically (preserve existing order).
         recent = _limit(
             _dedupe(list(base.recent_conversation)),
             limits.max_recent_conversation,
@@ -179,11 +236,11 @@ class ContextAssembler:
             _dedupe(list(base.relationships)),
             limits.max_relationships,
         )
-        memories = _limit(
-            _dedupe(list(base.relevant_memories)),
-            limits.max_memories,
+        memories = _limit(_dedupe(list(grounded_memories)), limits.max_memories)
+        knowledge_items = _limit(
+            _dedupe(list(grounded_knowledge)),
+            limits.max_knowledge_items,
         )
-        knowledge_items = _limit(_dedupe(knowledge_items), limits.max_knowledge_items)
         world_cap = limits.max_world_entities_per_list
 
         return replace(
@@ -217,7 +274,7 @@ class ContextAssembler:
         )
 
     def _select_knowledge(self, query: str) -> list[Any]:
-        """Optional bounded lexical knowledge selection (not RAG/embeddings)."""
+        """Legacy Stage 3 optional lexical knowledge selection (not RAG)."""
         if self._knowledge is None:
             return []
         try:
@@ -226,7 +283,6 @@ class ContextAssembler:
             return []
         query_tokens = _tokens(query)
         if not query_tokens:
-            # Deterministic fallback: stable id order, still bounded later.
             return sorted(
                 items,
                 key=lambda k: getattr(k, "knowledge_id", ""),

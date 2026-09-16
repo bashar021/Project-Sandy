@@ -241,6 +241,8 @@ class IntelligenceOrchestrator:
 
     def _pipeline_labels(self) -> tuple[str, str]:
         if self._assembler is not None:
+            if getattr(self._assembler, "has_grounding", False):
+                return "4", "intelligence"
             return "3", "intelligence"
         if self._context is not None and self._reasoning is not None:
             return "2f", "intelligence"

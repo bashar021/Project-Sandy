@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from dataclasses import asdict, dataclass, field
@@ -121,6 +122,13 @@ def _validate_parameters(parameters: Any) -> dict[str, Any]:
         raise AgencyError("parameters must be a JSON object/dict")
     _assert_safe_values(loaded)
     return loaded
+
+
+def parameters_digest(parameters: dict[str, Any] | None) -> str:
+    """Stable digest of action parameters for approval freshness checks."""
+    safe = _validate_parameters(parameters or {})
+    payload = json.dumps(safe, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _assert_safe_values(value: Any, depth: int = 0) -> None:
@@ -264,6 +272,7 @@ class ActionApproval:
     approved_by: str | None
     reason: str
     created_at: str
+    parameters_digest: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -823,10 +832,12 @@ class AgencyStore:
                 approved_by TEXT,
                 reason TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
+                parameters_digest TEXT,
                 FOREIGN KEY (action_id) REFERENCES actions(action_id)
             )
             """
         )
+        self._ensure_approval_columns()
         self.state.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_approvals_action
@@ -885,6 +896,14 @@ class AgencyStore:
             ON action_intents (capability_id)
             """
         )
+
+    def _ensure_approval_columns(self) -> None:
+        rows = self.state.fetch_all("PRAGMA table_info(action_approvals)")
+        existing = {row[1] for row in rows}
+        if "parameters_digest" not in existing:
+            self.state.execute(
+                "ALTER TABLE action_approvals ADD COLUMN parameters_digest TEXT"
+            )
 
     def create_intent(
         self,
@@ -1170,6 +1189,7 @@ class AgencyStore:
         approved_by: str | None = None,
         reason: str = "",
         approval_id: str | None = None,
+        parameters_digest: str | None = None,
     ) -> ActionApproval:
         if status not in APPROVAL_STATUSES:
             raise AgencyError(f"Invalid approval status: {status}")
@@ -1183,12 +1203,14 @@ class AgencyStore:
             approved_by=approved_by,
             reason=reason,
             created_at=now,
+            parameters_digest=parameters_digest,
         )
         self.state.execute(
             """
             INSERT INTO action_approvals (
-                approval_id, action_id, status, approved_by, reason, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                approval_id, action_id, status, approved_by, reason, created_at,
+                parameters_digest
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 approval.approval_id,
@@ -1197,6 +1219,7 @@ class AgencyStore:
                 approval.approved_by,
                 approval.reason,
                 approval.created_at,
+                approval.parameters_digest,
             ),
         )
         return approval
@@ -1204,7 +1227,8 @@ class AgencyStore:
     def list_approvals(self, action_id: str) -> list[ActionApproval]:
         rows = self.state.fetch_all(
             """
-            SELECT approval_id, action_id, status, approved_by, reason, created_at
+            SELECT approval_id, action_id, status, approved_by, reason, created_at,
+                   parameters_digest
             FROM action_approvals
             WHERE action_id = ?
             ORDER BY created_at ASC, approval_id ASC
@@ -1219,6 +1243,7 @@ class AgencyStore:
                 approved_by=row[3],
                 reason=row[4],
                 created_at=row[5],
+                parameters_digest=row[6] if len(row) > 6 else None,
             )
             for row in rows
         ]
@@ -1843,6 +1868,28 @@ class AgencyService:
                     risk_level=capability.risk_level,
                     approval_satisfied=False,
                 )
+            # Approval freshness: approved parameters must still match.
+            approved_rows = [
+                item
+                for item in self.store.list_approvals(action_id)
+                if item.status == "approved"
+            ]
+            if approved_rows:
+                latest = approved_rows[-1]
+                if latest.parameters_digest:
+                    current_digest = parameters_digest(action.parameters)
+                    if latest.parameters_digest != current_digest:
+                        return PermissionResult(
+                            allowed=False,
+                            reason=(
+                                "Approval no longer matches action parameters "
+                                "(stale approval)"
+                            ),
+                            requires_approval=True,
+                            capability_id=capability.capability_id,
+                            risk_level=capability.risk_level,
+                            approval_satisfied=False,
+                        )
         if action.status == "failed" and action.attempt_count >= action.max_attempts:
             return PermissionResult(
                 allowed=False,
@@ -1980,11 +2027,13 @@ class AgencyService:
                     decision="denied",
                 )
                 raise AgencyError(decision.reason)
+        digest = parameters_digest(action.parameters)
         self.store.create_approval(
             action_id,
             "approved",
             approved_by=authority,
             reason=reason or "Approved",
+            parameters_digest=digest,
         )
         updated = self.store.update_action_status(
             action_id,
@@ -1994,7 +2043,11 @@ class AgencyService:
         self.store.add_event(
             action_id,
             "approval_granted",
-            {"approved_by": authority, "reason": reason or "Approved"},
+            {
+                "approved_by": authority,
+                "reason": reason or "Approved",
+                "parameters_digest": digest,
+            },
         )
         return updated
 
@@ -2175,6 +2228,17 @@ class AgencyService:
                 if item.status == "approved"
             ]
             latest_approval = approvals[-1] if approvals else None
+            if (
+                current.approval_required
+                and latest_approval is not None
+                and latest_approval.parameters_digest
+            ):
+                if latest_approval.parameters_digest != parameters_digest(
+                    current.parameters
+                ):
+                    raise AgencyError(
+                        "Approval no longer matches action parameters (stale approval)"
+                    )
             # Persisted approval status only — ignore caller-supplied claims.
             approval_status = current.approval_status
             security_decision = self.security_service.authorize_action_execution(

@@ -133,6 +133,8 @@ Reuses Agency approval (`request_approval` / `approve_action` / `deny_action`).
 - `approval_required=true` ≠ approved
 - Model/memory “approval granted” text is ignored
 - Execution blocked until trusted approval is recorded
+- Stage 9: approvals record a `parameters_digest`; execution denies stale
+  approvals if parameters were mutated after approval
 
 ## 10. Execution
 
@@ -229,7 +231,6 @@ learning, adversarial security, and end-to-end scenarios A–D (+ related).
 - Autonomous agents / unrestricted tool loops
 - Background autonomous execution
 - Distributed locking / multi-host Agency
-- Stage 9 evaluation closure
 - Phase 3 memory intelligence / RAG / vector search
 - Self-training / model routing
 - Natural-language automatic action selection without explicit propose
@@ -238,5 +239,9 @@ learning, adversarial security, and end-to-end scenarios A–D (+ related).
 
 - `unknown` outcomes are terminal; recovery requires a new trusted action (by design)
 - Custom capability executors registered at runtime must be re-registered after restart
+  (built-in capabilities re-register on initialize; Stage 9 tests this)
 - Action intelligence does not yet auto-propose from conversation; propose remains explicit
 - Live provider SDKs remain outside Agency/orchestration (MockModel used in Stage 8 tests)
+
+Stage 9 closed residual Stage 8 gaps (authorization freshness, approval
+parameter binding). See `stage-9-completion.md` and `phase-2-final-gap-register.md`.

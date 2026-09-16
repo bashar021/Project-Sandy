@@ -2,63 +2,106 @@
 
 ## Status
 
-Phase 2 — Intelligence & Context includes Stages 2A–2I, Stage 3 Context
-Assembly, Stage 4 Memory & Knowledge Grounding, Stage 5 Reasoning + Model
-Integration, Stages 6–7 Intelligent Conversation + Learning Integration, and
-**Stage 8 Controlled Agency Intelligence** (live-provider limitations from
-Stage 1 still apply).
+**PHASE 2 — PASS WITH DOCUMENTED LIMITATIONS**
 
-## Stages delivered
+Stages delivered: 1, 2A–2I, 3, 4, 5, 6–7, 8, **9 (final closure)**.
 
-| Stage | Title                                    |
-| ----- | ---------------------------------------- |
-| 2A    | Intelligence Orchestrator Contract       |
-| 2B    | Intelligence Request/Response Models     |
-| 2C    | Basic Orchestration Pipeline             |
-| 2D    | Context Handoff                          |
-| 2E    | Reasoning + Model Integration            |
-| 2F    | Intelligent Conversation Path            |
-| 2G    | Learning Integration                     |
-| 2H    | Controlled Agency Integration            |
-| 2I    | Evaluation, Security Hardening & Closure |
-| 3     | Context Assembly                         |
-| 4     | Memory & Knowledge Grounding             |
-| 5     | Reasoning + Model Integration (hardened) |
-| 6–7   | Intelligent Conversation + Learning      |
-| 8     | Controlled Agency Intelligence           |
+## Stages
 
-See `stage-8-controlled-agency.md`.
+| Stage | Title                                            |
+| ----- | ------------------------------------------------ |
+| 1     | Real model/provider foundation                   |
+| 2A–2I | Intelligence orchestration spine + early closure |
+| 3     | Context Assembly                                 |
+| 4     | Memory & Knowledge Grounding                     |
+| 5     | Reasoning + Model Integration (hardened)         |
+| 6–7   | Intelligent Conversation + Learning              |
+| 8     | Controlled Agency Intelligence                   |
+| 9     | Evaluation, Security Hardening & Phase 2 Closure |
+
+Gap register: `phase-2-final-gap-register.md`  
+Stage 9 detail: `stage-9-completion.md`
 
 ## Final architecture
 
 ```text
 User → ConversationService
-         → ConversationIntelligence (topic/intent/refs)
+         → ConversationIntelligence
          → IntelligenceOrchestrator
               → ContextAssembler (+ grounding)
               → ReasoningEngine
               → ModelContext → ModelInterface
-         → Assistant persistence
-         → LearningService (experience/signals/candidates)
+         → Assistant persistence (success only)
+         → LearningService (bounded)
          → Action Intelligence → ActionCandidate
          → Validation / Security / Approval
-         → Existing Agency (explicit propose/execute only)
-         → Outcome → Learning
+         → Agency → Outcome → Learning
 ```
 
-Authorities remain separate: Conversation, Context, Memory, Knowledge,
-Reasoning, Learning, Personality, Security, Agency, Model, Persistence.
+Kernel remains the composition root. Model remains a replaceable provider.
 
-## Intentionally deferred (Stage 9 / Phase 3+)
+## Final Phase 2 acceptance matrix
 
-- Stage 9 evaluation, security hardening & Phase 2 closure polish
-- Advanced episodic/semantic/procedural memory intelligence
-- Knowledge graphs, RAG, embeddings, vector search
-- Autonomous agents / self-training / model routing
-- Automatic trusted knowledge from model output
-- Natural-language auto-execution without explicit propose
+| Requirement                        | Evidence                                  | Tests                           | Status | Notes                    |
+| ---------------------------------- | ----------------------------------------- | ------------------------------- | ------ | ------------------------ |
+| 1. Real model/provider integration | Mock/Failing + adapter units; live opt-in | Stage 1 + S9 provider isolation | PASS   | Live env-limited         |
+| 2. Intelligence orchestration      | Orchestrator pipeline                     | Stage 2C–2I, S9 failure         | PASS   |                          |
+| 3. Context assembly                | ContextAssembler                          | Stage 3                         | PASS   |                          |
+| 4. Memory grounding                | MemoryGroundingService                    | Stage 4, S9 A                   | PASS   | Lexical, not embeddings  |
+| 5. Knowledge grounding             | KnowledgeGroundingService                 | Stage 4, S9 B                   | PASS   |                          |
+| 6. Evidence-grounded reasoning     | ReasoningEngine                           | Stage 5, S9 D/E                 | PASS   | Confidence ≠ authority   |
+| 7. Multi-turn conversation         | ConversationService + intelligence        | Stage 6–7, S9 C                 | PASS   | Deterministic Stage 6 OK |
+| 8. Explicit learning               | LearningService                           | Stage 6–7, S9 learning          | PASS   |                          |
+| 9. Controlled action selection     | Action Intelligence + Agency              | Stage 8 + S9 F–I                | PASS   | Explicit propose/execute |
+| 10. Security                       | SecurityService gates                     | Stage 8/9 + hardening           | PASS   |                          |
+| 11. Persistence                    | SandyState + PersistenceService           | persistence suites              | PASS   |                          |
+| 12. Restart continuity             | Kernel recreate                           | Stage 8/9 restart               | PASS   |                          |
+| 13. Backup/restore                 | PersistenceService                        | persistence + S9 K              | PASS   |                          |
+| 14. Observability                  | sanitize + correlate_request              | Stage 5/8/9                     | PASS   | Safe metadata only       |
+| 15. Explainability                 | Agency/personality explain                | Stage 8/9                       | PASS   | No CoT dump              |
+| 16. Failure handling               | Failure matrices                          | Stage 2I/5/9                    | PASS   |                          |
+| 17. Privacy/isolation              | Conversation isolation                    | S9 C + security                 | PASS   | Single-user              |
+| 18. Evaluation                     | Stage 9 suite + full pytest               | Stage 9                         | PASS   |                          |
 
-## Live provider note
+### Phase 1 exit criteria (verified still operational)
 
-Deterministic suite does not require Gemini/Ollama. Live provider smoke tests
-remain opt-in (`SANDY_LIVE_MODEL_TESTS=1`) as established in Stage 1.
+| Criterion                                                | Status                        |
+| -------------------------------------------------------- | ----------------------------- |
+| Start/stop without losing identity                       | PASS                          |
+| Session continuity                                       | PASS                          |
+| Save / retrieve important facts                          | PASS                          |
+| Relevant memory without naming                           | PASS (lexical grounding)      |
+| Conversation ≠ durable memory                            | PASS                          |
+| People/projects/tasks/goals/preferences/events/situation | PASS (existing Phase 1 tests) |
+| Controlled tools + logging + approval + outcomes         | PASS                          |
+| Explicit corrections                                     | PASS                          |
+| Explain identity / remembered info / recent actions      | PASS (structured)             |
+| Backup/export/restore                                    | PASS                          |
+| Full restart continuity                                  | PASS                          |
+| Multi-day continuity structurally supported              | PASS                          |
+
+## Known limitations
+
+1. Live Gemini/Ollama require environment credentials; suite is Mock-deterministic by default.
+2. Runtime custom capability executors must be re-registered after restart; built-ins survive.
+3. Intelligence `request_id` correlation is the Phase 2 audit spine; perception `correlation_id` remains interface-scoped.
+4. Formal mid-execution process-kill crash proof is not claimed.
+5. Lexical grounding only — no embeddings/RAG (Phase 3).
+
+## Phase 3 deferred
+
+- Embeddings / vector DB / semantic RAG
+- Memory consolidation / decay / revival
+- Knowledge graph / advanced personal knowledge intelligence
+- Autonomous agents / background autonomous action
+- Self-training / model routing
+- Distributed Agency / multi-host execution
+
+## Intentionally out of scope (Future)
+
+- Multi-user remote auth / swarm / cloud restore products
+- Capability map “6,255 features” expansion
+
+## Hard stop
+
+Phase 2 is closed. Do not begin Phase 3 from this stage without explicit instruction.

@@ -462,6 +462,59 @@ class IntelligenceOrchestrator:
             return ActionIntelligenceService(self._agency).explain_action(action_id)
         return self._action_intelligence.explain_action(action_id)
 
+    def correlate_request(self, request_id: str) -> dict[str, Any]:
+        """
+        Stage 9 — safe end-to-end correlation metadata for one request_id.
+
+        Returns IDs and statuses only — never prompts, secrets, or full content.
+        """
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("request_id must be non-empty")
+        rid = request_id.strip()
+        trace: dict[str, Any] = {
+            "request_id": rid,
+            "reasoning_id": f"reasoning-{rid}",
+            "learning_experience_ids": [],
+            "action_ids": [],
+            "outcome_ids": [],
+            "note": "Safe correlation metadata only; not authorization.",
+        }
+        if self._learning is not None:
+            try:
+                for exp in self._learning.list_experiences(limit=100):
+                    outcome = getattr(exp, "outcome", None) or {}
+                    if (
+                        getattr(exp, "experience_id", "").endswith(rid)
+                        or (
+                            isinstance(outcome, dict)
+                            and outcome.get("request_id") == rid
+                        )
+                        or rid in str(getattr(exp, "description", ""))
+                    ):
+                        trace["learning_experience_ids"].append(exp.experience_id)
+                    # Stage 2G experience ids: exp-{request_id}
+                    if getattr(exp, "experience_id", "") == f"exp-{rid}":
+                        if exp.experience_id not in trace["learning_experience_ids"]:
+                            trace["learning_experience_ids"].append(exp.experience_id)
+            except Exception:  # noqa: BLE001
+                pass
+        if self._agency is not None:
+            try:
+                prefix = f"intel-{rid}-"
+                for action in self._agency.store.list_actions(limit=200):
+                    key = getattr(action, "idempotency_key", None) or ""
+                    if key.startswith(prefix) or (
+                        action.parameters
+                        and action.parameters.get("request_id") == rid
+                    ):
+                        trace["action_ids"].append(action.action_id)
+                        outcome = self._agency.store.get_latest_outcome(action.action_id)
+                        if outcome is not None:
+                            trace["outcome_ids"].append(outcome.outcome_id)
+            except Exception:  # noqa: BLE001
+                pass
+        return trace
+
     def execute_controlled_action(self, action_id: str) -> ActionOutcome:
         """
         Execute via Agency. Security authorization and approval still gate.

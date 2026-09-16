@@ -36,9 +36,12 @@ from src.sandy.providers.models.sanitization import sanitize_error_message
 
 from .requests import IntelligenceRequest, IntelligenceValidationError
 from .results import IntelligenceResult, _safe_orchestration_metadata
+from .actions import ActionCandidate
 
 if TYPE_CHECKING:
+    from src.sandy.agency.actions.agency import AgencyService, ActionOutcome, ActionRequest
     from src.sandy.cognition.context.context import ContextService, ContextSnapshot
+    from src.sandy.cognition.learning.learning import LearningService
     from src.sandy.cognition.reasoning.reasoning import ReasoningEngine, ReasoningResult
 
 
@@ -51,12 +54,16 @@ class IntelligenceOrchestrator:
         *,
         context: ContextService | None = None,
         reasoning: ReasoningEngine | None = None,
+        learning: LearningService | None = None,
+        agency: AgencyService | None = None,
     ) -> None:
         if model is None:
             raise TypeError("model is required (inject ModelInterface)")
         self._model = model
         self._context = context
         self._reasoning = reasoning
+        self._learning = learning
+        self._agency = agency
 
     @property
     def model(self) -> ModelInterface:
@@ -69,6 +76,14 @@ class IntelligenceOrchestrator:
     @property
     def reasoning_engine(self) -> ReasoningEngine | None:
         return self._reasoning
+
+    @property
+    def learning_service(self) -> LearningService | None:
+        return self._learning
+
+    @property
+    def agency_service(self) -> AgencyService | None:
+        return self._agency
 
     def process(self, request: IntelligenceRequest) -> IntelligenceResult:
         """Central intelligence operation (Stages 2C–2F)."""
@@ -335,3 +350,83 @@ class IntelligenceOrchestrator:
                 model=model_result.model,
             ),
         )
+
+    # ------------------------------------------------------------------
+    # Stage 2H — Controlled Agency (never auto-executed from process())
+    # ------------------------------------------------------------------
+
+    def propose_controlled_action(
+        self,
+        candidate: ActionCandidate,
+        *,
+        requested_by: str,
+    ) -> ActionRequest:
+        """
+        Create an Agency intent + action from a candidate.
+
+        Does NOT execute. ``requested_by`` must come from trusted context —
+        never from model output.
+        """
+        if self._agency is None:
+            raise RuntimeError("AgencyService is required to propose actions")
+        if not isinstance(candidate, ActionCandidate):
+            raise TypeError("candidate must be an ActionCandidate")
+        if not isinstance(requested_by, str) or not requested_by.strip():
+            raise ValueError("requested_by must be a non-empty trusted principal id")
+
+        # Reject attempts to smuggle privileged identity via candidate text.
+        # Principal authority is ONLY requested_by → Agency/Security.
+        intent = self._agency.create_intent(
+            candidate.description,
+            candidate.action_type,
+            candidate.capability_id,
+            reason=candidate.reason
+            or (
+                f"intelligence:{candidate.request_id}"
+                if candidate.request_id
+                else "intelligence"
+            ),
+            parameters=dict(candidate.parameters),
+            source="explicit",
+        )
+        return self._agency.create_action(
+            intent.intent_id,
+            requested_by=requested_by.strip(),
+            parameters=dict(candidate.parameters),
+            idempotency_key=(
+                f"intel-{candidate.request_id}-{candidate.capability_id}"
+                if candidate.request_id
+                else None
+            ),
+        )
+
+    def execute_controlled_action(self, action_id: str) -> ActionOutcome:
+        """
+        Execute via Agency. Security authorization and approval still gate.
+
+        On completion, records a non-blocking Learning outcome experience when
+        LearningService is injected.
+        """
+        if self._agency is None:
+            raise RuntimeError("AgencyService is required to execute actions")
+        if not isinstance(action_id, str) or not action_id.strip():
+            raise ValueError("action_id must be non-empty")
+
+        outcome = self._agency.execute_action(action_id.strip())
+        if self._learning is not None:
+            try:
+                action = self._agency.store.get_action(action_id.strip())
+                self._learning.record_action_outcome_experience(
+                    action_id=action_id.strip(),
+                    capability_id=action.capability_id if action else None,
+                    success=bool(outcome.success),
+                    outcome={
+                        "outcome_id": getattr(outcome, "outcome_id", None),
+                        "executed": bool(getattr(outcome, "executed", False)),
+                        "success": bool(outcome.success),
+                        # No model text / secrets.
+                    },
+                )
+            except Exception:  # noqa: BLE001 — learning must not reverse action outcome
+                pass
+        return outcome

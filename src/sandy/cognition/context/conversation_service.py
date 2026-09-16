@@ -1,4 +1,4 @@
-"""Conversation orchestration — persistence + intelligence path (Stage 2F)."""
+"""Conversation orchestration — persistence + intelligence path (Stage 2F/2G)."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from src.sandy.providers.models import (
 )
 
 if TYPE_CHECKING:
+    from src.sandy.cognition.learning.learning import LearningService
     from src.sandy.self.personality.personality import InteractionContext, PersonalityService
 
 
@@ -40,6 +41,7 @@ class ConversationTurnResult:
     interaction_context: Any | None = None
     request_id: str | None = None
     intelligence_result: IntelligenceResult | None = None
+    learning_experience_id: str | None = None
 
 
 class ConversationService:
@@ -47,7 +49,8 @@ class ConversationService:
     Owns conversation persistence.
 
     Stage 2F: delegates intelligence to IntelligenceOrchestrator.
-    Does not assemble context, run reasoning, or call provider SDKs.
+    Stage 2G: optionally records a non-blocking learning experience.
+    Does not assemble context, run reasoning, execute Agency, or call SDKs.
     """
 
     def __init__(
@@ -57,12 +60,14 @@ class ConversationService:
         context_window: int = 20,
         personality_service: PersonalityService | None = None,
         intelligence: IntelligenceOrchestrator | None = None,
+        learning: LearningService | None = None,
     ) -> None:
         self.store = store
         self.model = model
         self.context_window = context_window
         self.personality_service = personality_service
         self.intelligence = intelligence
+        self.learning = learning
 
     def create_conversation(
         self,
@@ -107,6 +112,8 @@ class ConversationService:
         - Empty/whitespace input is rejected and not persisted.
         - User message is persisted before intelligence is called.
         - On intelligence failure, no assistant message is stored.
+        - Learning failure after success does not corrupt the assistant response.
+        - Never auto-executes Agency from model text.
         """
         if not isinstance(user_content, str) or not user_content.strip():
             raise ConversationError("Message content must be non-empty")
@@ -153,6 +160,11 @@ class ConversationService:
             content=response_text,
         )
 
+        learning_experience_id = self._record_learning_safely(
+            request_id=request_id,
+            conversation_id=conversation_id,
+        )
+
         return ConversationTurnResult(
             conversation_id=conversation_id,
             user_message=user_message,
@@ -161,7 +173,27 @@ class ConversationService:
             interaction_context=interaction_context,
             request_id=request_id,
             intelligence_result=result,
+            learning_experience_id=learning_experience_id,
         )
+
+    def _record_learning_safely(
+        self,
+        *,
+        request_id: str,
+        conversation_id: str,
+    ) -> str | None:
+        """Stage 2G: non-blocking learning. Never writes Memory/Knowledge."""
+        if self.learning is None:
+            return None
+        try:
+            experience = self.learning.record_intelligence_interaction(
+                request_id=request_id,
+                conversation_id=conversation_id,
+                success=True,
+            )
+            return experience.experience_id if experience is not None else None
+        except Exception:  # noqa: BLE001 — learning must not reverse success
+            return None
 
     @staticmethod
     def _raise_intelligence_failure(result: IntelligenceResult) -> None:

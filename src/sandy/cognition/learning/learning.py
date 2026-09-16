@@ -732,6 +732,49 @@ class LearningService:
         )
         return experience, signal
 
+    def record_intelligence_interaction(
+        self,
+        *,
+        request_id: str,
+        conversation_id: str,
+        success: bool,
+    ) -> Experience | None:
+        """
+        Stage 2G: bounded experience for a completed intelligence turn.
+
+        Does NOT write Memory or Knowledge.
+        Does NOT treat model output as trusted fact.
+        Does NOT create an auto-applied learning signal.
+        Returns None when learning is disabled.
+        """
+        if not self.learning_enabled:
+            return None
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise LearningError("request_id must be non-empty")
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise LearningError("conversation_id must be non-empty")
+        # Idempotent correlation: stable experience id per request.
+        experience_id = f"exp-{request_id.strip()}"
+        existing = self.get_experience(experience_id)
+        if existing is not None:
+            return existing
+        return self.record_experience(
+            "conversation",
+            (
+                f"Intelligence interaction recorded for conversation "
+                f"{conversation_id.strip()}"
+            ),
+            source="conversation",
+            context_reference=f"{conversation_id.strip()}:{request_id.strip()}",
+            success=success,
+            experience_id=experience_id,
+            outcome={
+                "request_id": request_id.strip(),
+                "conversation_id": conversation_id.strip(),
+                # Intentionally omit prompts, responses, and private content.
+            },
+        )
+
     def record_correction(
         self,
         content: str,

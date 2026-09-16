@@ -1,5 +1,6 @@
 """Cognition orchestration — Phase 2 Intelligence Orchestrator boundary."""
 
+from .actions import ActionCandidate
 from .orchestrator import IntelligenceOrchestrator
 from .requests import (
     IntelligenceRequest,
@@ -9,6 +10,7 @@ from .requests import (
 from .results import IntelligenceResult, IntelligenceStatus
 
 __all__ = [
+    "ActionCandidate",
     "IntelligenceOrchestrator",
     "IntelligenceRequest",
     "IntelligenceResult",

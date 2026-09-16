@@ -306,13 +306,16 @@ def create_kernel(
     )
     context.initialize()
 
-    # Stage 2D–2F: shared model + context + reasoning injected into orchestrator.
+    # Stage 2D–2H: shared model + context + reasoning + learning + agency.
     intelligence = IntelligenceOrchestrator(
         model=model,
         context=context,
         reasoning=reasoning,
+        learning=learning,
+        agency=agency,
     )
     conversation.intelligence = intelligence
+    conversation.learning = learning
 
     return SandyKernel(
         config=config,

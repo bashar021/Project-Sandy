@@ -589,6 +589,33 @@ class ConversationIntelligenceService:
     def get_state(self, conversation_id: str) -> ConversationalState | None:
         return self.store.get(conversation_id)
 
+    def analyze(
+        self,
+        *,
+        conversation_id: str,
+        user_text: str,
+        recent_user_texts: list[str] | None = None,
+        missing_information: list[str] | None = None,
+    ) -> ConversationalState:
+        """
+        Analyze one user turn into a candidate conversational state.
+
+        Does not persist. Callers must save explicitly after a successful
+        intelligence/model turn.
+        """
+        prior = self.store.get(conversation_id)
+        return analyze_turn(
+            conversation_id=conversation_id,
+            user_text=user_text,
+            prior=prior,
+            recent_user_texts=recent_user_texts,
+            missing_information=missing_information,
+        )
+
+    def save(self, state: ConversationalState) -> ConversationalState:
+        """Persist a previously analyzed conversational-state candidate."""
+        return self.store.save(state)
+
     def analyze_and_save(
         self,
         *,
@@ -597,12 +624,12 @@ class ConversationIntelligenceService:
         recent_user_texts: list[str] | None = None,
         missing_information: list[str] | None = None,
     ) -> ConversationalState:
-        prior = self.store.get(conversation_id)
-        updated = analyze_turn(
-            conversation_id=conversation_id,
-            user_text=user_text,
-            prior=prior,
-            recent_user_texts=recent_user_texts,
-            missing_information=missing_information,
+        """Compatibility helper: analyze then immediately persist."""
+        return self.save(
+            self.analyze(
+                conversation_id=conversation_id,
+                user_text=user_text,
+                recent_user_texts=recent_user_texts,
+                missing_information=missing_information,
+            )
         )
-        return self.store.save(updated)

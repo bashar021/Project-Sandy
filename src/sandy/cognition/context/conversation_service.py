@@ -126,7 +126,10 @@ class ConversationService:
         Failure policy:
         - Empty/whitespace input is rejected and not persisted.
         - User message is persisted before intelligence is called.
-        - On intelligence failure, no assistant message is stored.
+        - Conversational-intelligence state is analyzed before intelligence,
+          but committed only after a successful non-empty model response.
+        - On intelligence failure, no assistant message is stored and
+          conversational-intelligence state is left unchanged.
         - Learning failure after success does not corrupt the assistant response.
         - Never auto-executes Agency from model text.
         - Conversation state updates never write Memory/Knowledge automatically.
@@ -147,7 +150,8 @@ class ConversationService:
             content=user_content,
         )
 
-        conversational_state = None
+        # Analyze without persisting — commit only after successful model turn.
+        candidate_state = None
         if self.conversation_intelligence is not None:
             recent_user = [
                 m.content
@@ -157,13 +161,13 @@ class ConversationService:
                 if m.role == "user"
             ]
             try:
-                conversational_state = self.conversation_intelligence.analyze_and_save(
+                candidate_state = self.conversation_intelligence.analyze(
                     conversation_id=conversation_id,
                     user_text=user_content,
                     recent_user_texts=recent_user,
                 )
             except Exception:  # noqa: BLE001 — state must not block turns
-                conversational_state = None
+                candidate_state = None
 
         interaction_context = self.build_interaction_context(conversation_id)
         request_id = new_intelligence_request_id()
@@ -182,11 +186,25 @@ class ConversationService:
             raise
 
         if not result.ok:
+            # Candidate conversational state is discarded (never saved).
             self._raise_intelligence_failure(result)
 
         response_text = result.response_text.strip()
         if not response_text:
+            # Empty response is a failed turn — do not commit conversational state.
             raise ConversationError("Intelligence returned an empty response")
+
+        conversational_state = None
+        if (
+            candidate_state is not None
+            and self.conversation_intelligence is not None
+        ):
+            try:
+                conversational_state = self.conversation_intelligence.save(
+                    candidate_state
+                )
+            except Exception:  # noqa: BLE001 — state must not block turns
+                conversational_state = None
 
         assistant_message = self.store.add_message(
             conversation_id=conversation_id,

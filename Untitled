@@ -1,0 +1,2 @@
+MODEL_PROVIDER=ollama MODEL_NAME=gemma3:1b OLLAMA_BASE_URL=http://127.0.0.1:11434 \
+PYTHONPATH=src .venv/bin/python -m sandy.interfaces.cli

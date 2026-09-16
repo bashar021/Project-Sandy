@@ -1,4 +1,4 @@
-"""Intelligence orchestration result contract (Stage 2A)."""
+"""Intelligence orchestration result contract (Stage 2B)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Any
 
 from src.sandy.providers.models import ModelResponse
+from src.sandy.providers.models.sanitization import sanitize_error_message
 
 
 class IntelligenceStatus(str, Enum):
@@ -18,14 +19,55 @@ class IntelligenceStatus(str, Enum):
     VALIDATION_FAILURE = "validation_failure"
 
 
+def _safe_orchestration_metadata(
+    *,
+    pipeline: str = "model_only",
+    stage: str = "2c",
+    request_id: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Minimal safe operational metadata (no prompts/responses/secrets)."""
+    meta: dict[str, Any] = {"pipeline": pipeline, "stage": stage}
+    if request_id:
+        meta["request_id"] = request_id
+    if provider:
+        meta["provider"] = provider
+    if model:
+        meta["model"] = model
+    if extra:
+        # Drop anything that looks like content or credentials.
+        forbidden = {
+            "prompt",
+            "prompts",
+            "response",
+            "responses",
+            "content",
+            "input_text",
+            "messages",
+            "api_key",
+            "authorization",
+            "token",
+            "secret",
+        }
+        for key, value in extra.items():
+            lowered = key.lower()
+            if lowered in forbidden or any(
+                part in lowered for part in ("key", "secret", "token", "password")
+            ):
+                continue
+            meta[key] = value
+    return meta
+
+
 @dataclass(frozen=True)
 class IntelligenceResult:
     """
-    Outcome of an intelligence operation.
+    Outcome of an intelligence operation (Stage 2B contract).
 
-    ``ModelResponse`` remains the provider-layer contract. When a model call
-    succeeds, ``model_response`` may hold that normalized object; callers
-    should prefer ``response_text`` / ``status`` for orchestration-level use.
+    ``ModelResponse`` = what the provider returned.
+    ``IntelligenceResult`` = what Sandy's intelligence pipeline concluded.
     Provider SDK types must never appear here.
     """
 
@@ -49,11 +91,17 @@ class IntelligenceResult:
             self.model_response, ModelResponse
         ):
             raise ValueError("model_response must be a ModelResponse or None")
+        if self.error_message is not None:
+            object.__setattr__(
+                self,
+                "error_message",
+                sanitize_error_message(self.error_message),
+            )
         object.__setattr__(self, "metadata", dict(self.metadata or {}))
 
     @property
     def ok(self) -> bool:
-        """True when the Stage 2A intelligence turn produced usable text."""
+        """True when the intelligence turn produced usable text."""
         return (
             self.status == IntelligenceStatus.SUCCESS
             and bool(self.response_text.strip())
@@ -72,3 +120,90 @@ class IntelligenceResult:
             ),
             "metadata": dict(self.metadata),
         }
+
+    @classmethod
+    def success(
+        cls,
+        *,
+        request_id: str,
+        conversation_id: str,
+        content: str,
+        model_response: ModelResponse | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> IntelligenceResult:
+        return cls(
+            request_id=request_id,
+            conversation_id=conversation_id,
+            status=IntelligenceStatus.SUCCESS,
+            response_text=content,
+            model_response=model_response,
+            metadata=metadata
+            or _safe_orchestration_metadata(request_id=request_id),
+        )
+
+    @classmethod
+    def model_failure(
+        cls,
+        *,
+        request_id: str,
+        conversation_id: str,
+        error_type: str | None = None,
+        error_message: str | None = None,
+        model_response: ModelResponse | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> IntelligenceResult:
+        provider = model_response.provider if model_response else None
+        model = model_response.model if model_response else None
+        return cls(
+            request_id=request_id,
+            conversation_id=conversation_id,
+            status=IntelligenceStatus.MODEL_FAILURE,
+            response_text="",
+            error_type=error_type,
+            error_message=error_message,
+            model_response=model_response,
+            metadata=metadata
+            or _safe_orchestration_metadata(
+                request_id=request_id, provider=provider, model=model
+            ),
+        )
+
+    @classmethod
+    def validation_failure(
+        cls,
+        *,
+        request_id: str,
+        conversation_id: str,
+        error_message: str,
+        error_type: str = "IntelligenceValidationError",
+        metadata: dict[str, Any] | None = None,
+    ) -> IntelligenceResult:
+        return cls(
+            request_id=request_id,
+            conversation_id=conversation_id,
+            status=IntelligenceStatus.VALIDATION_FAILURE,
+            error_type=error_type,
+            error_message=error_message,
+            metadata=metadata
+            or _safe_orchestration_metadata(request_id=request_id),
+        )
+
+    @classmethod
+    def failure(
+        cls,
+        *,
+        request_id: str,
+        conversation_id: str,
+        error_type: str | None = None,
+        error_message: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> IntelligenceResult:
+        return cls(
+            request_id=request_id,
+            conversation_id=conversation_id,
+            status=IntelligenceStatus.FAILURE,
+            error_type=error_type,
+            error_message=error_message,
+            metadata=metadata
+            or _safe_orchestration_metadata(request_id=request_id),
+        )

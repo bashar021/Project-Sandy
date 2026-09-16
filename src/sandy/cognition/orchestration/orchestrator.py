@@ -1,47 +1,49 @@
-"""Intelligence Orchestrator — Stage 2A contract and bounded placeholder.
+"""Intelligence Orchestrator — Stage 2C basic model-only pipeline.
 
-Coordinates future Context → Reasoning → ModelInterface pipeline.
-Does not own conversation persistence, security, or agency execution.
+Pipeline:
+    IntelligenceRequest
+            ↓
+    Validation
+            ↓
+    ModelMessage(USER)
+            ↓
+    ModelInterface.generate()
+            ↓
+    ModelResponse
+            ↓
+    Normalization
+            ↓
+    IntelligenceResult
+
+Does not persist conversation/memory/knowledge, call ReasoningEngine,
+assemble context, grant permissions, or execute Agency.
 """
 
 from __future__ import annotations
-
-from typing import TYPE_CHECKING
 
 from src.sandy.providers.models import (
     ModelError,
     ModelInterface,
     ModelMessage,
     ModelResponse,
-    ModelStatus,
+    ModelRole,
 )
 from src.sandy.providers.models.sanitization import sanitize_error_message
 
 from .requests import IntelligenceRequest, IntelligenceValidationError
-from .results import IntelligenceResult, IntelligenceStatus
-
-if TYPE_CHECKING:
-    pass
+from .results import IntelligenceResult, _safe_orchestration_metadata
 
 
 class IntelligenceOrchestrator:
     """
-    Provider-independent intelligence coordination boundary.
+    Provider-independent intelligence coordinator (Stage 2C).
 
-    Stage 2A: establishes the contract and a deterministic minimal path
-    ``IntelligenceRequest → ModelInterface → IntelligenceResult``.
-
-    Future stages will insert Context and Reasoning between the request and
-    the model call. This class must not import Gemini/Ollama adapters or SDKs.
+    Dependency injection only — never constructs Gemini/Ollama or reads env.
     """
 
     def __init__(self, model: ModelInterface) -> None:
-        """
-        Receive dependencies — do not construct the Sandy system here.
-
-        Stage 2A minimum dependency: ``ModelInterface``.
-        Context / Reasoning / etc. will be injected in later Stage 2 steps.
-        """
+        if model is None:
+            raise TypeError("model is required (inject ModelInterface)")
         self._model = model
 
     @property
@@ -50,123 +52,108 @@ class IntelligenceOrchestrator:
 
     def process(self, request: IntelligenceRequest) -> IntelligenceResult:
         """
-        Primary intelligence entry point.
+        Central Stage 2C operation.
 
-        Stage 2A pipeline (bounded):
-            IntelligenceRequest
-                  ↓
-            [Context — deferred]
-                  ↓
-            [Reasoning — deferred]
-                  ↓
-            ModelInterface
-                  ↓
-            IntelligenceResult
-
-        Does not write conversation messages, grant permissions, or execute Agency.
+        Does not write conversation messages, memory, knowledge, goals,
+        security, or Agency outcomes.
         """
         if not isinstance(request, IntelligenceRequest):
-            return IntelligenceResult(
+            return IntelligenceResult.validation_failure(
                 request_id="intel-req-invalid",
                 conversation_id="unknown",
-                status=IntelligenceStatus.VALIDATION_FAILURE,
-                error_type="IntelligenceValidationError",
                 error_message="request must be an IntelligenceRequest",
-                metadata={"stage": "2a", "pipeline": "model_only"},
             )
 
+        # Request objects are validated at construction; re-assert invariants
+        # so process() never forwards empty input to the model.
         try:
-            # Future: assemble context package (Stage 3).
-            # Future: invoke ReasoningEngine (Stage 2B+ / Stage 5).
-            messages = [
-                ModelMessage(role="user", content=request.input_text),
-            ]
+            self._assert_request(request)
+        except IntelligenceValidationError as exc:
+            return IntelligenceResult.validation_failure(
+                request_id=request.request_id or "intel-req-invalid",
+                conversation_id=request.conversation_id or "unknown",
+                error_message=str(exc),
+            )
+
+        assert request.request_id is not None
+        messages = [
+            ModelMessage(role=ModelRole.USER, content=request.input_text),
+        ]
+
+        try:
             model_result = self._model.generate(
                 messages,
                 interaction_context=request.interaction_context,
             )
-        except IntelligenceValidationError as exc:
-            return self._failure(
-                request,
-                status=IntelligenceStatus.VALIDATION_FAILURE,
-                exc=exc,
-            )
         except ModelError as exc:
-            return self._failure(
-                request,
-                status=IntelligenceStatus.MODEL_FAILURE,
-                exc=exc,
+            return IntelligenceResult.model_failure(
+                request_id=request.request_id,
+                conversation_id=request.conversation_id,
+                error_type=type(exc).__name__,
+                error_message=sanitize_error_message(str(exc)),
+                metadata=_safe_orchestration_metadata(
+                    request_id=request.request_id,
+                    provider=getattr(exc, "provider", None),
+                ),
             )
-        except Exception as exc:  # noqa: BLE001 — fail closed, sanitize
-            return self._failure(
-                request,
-                status=IntelligenceStatus.FAILURE,
-                exc=exc,
+        except Exception as exc:  # noqa: BLE001 — fail closed
+            return IntelligenceResult.failure(
+                request_id=request.request_id,
+                conversation_id=request.conversation_id,
+                error_type=type(exc).__name__,
+                error_message=sanitize_error_message(str(exc)),
             )
 
-        return self._from_model_response(request, model_result)
+        return self._normalize_model_response(request, model_result)
 
-    def _from_model_response(
+    @staticmethod
+    def _assert_request(request: IntelligenceRequest) -> None:
+        if not request.input_text.strip():
+            raise IntelligenceValidationError("input_text must be non-empty")
+        if not request.conversation_id.strip():
+            raise IntelligenceValidationError("conversation_id must be non-empty")
+        if not request.request_id or not str(request.request_id).strip():
+            raise IntelligenceValidationError("request_id must be non-empty")
+
+    def _normalize_model_response(
         self,
         request: IntelligenceRequest,
         model_result: ModelResponse,
     ) -> IntelligenceResult:
+        assert request.request_id is not None
+
         if not isinstance(model_result, ModelResponse):
-            return IntelligenceResult(
-                request_id=request.request_id or "",
+            return IntelligenceResult.model_failure(
+                request_id=request.request_id,
                 conversation_id=request.conversation_id,
-                status=IntelligenceStatus.MODEL_FAILURE,
                 error_type="ModelInvalidResponseError",
                 error_message="Model returned an unsupported response type",
-                metadata={"stage": "2a", "pipeline": "model_only"},
             )
 
-        if model_result.status != ModelStatus.SUCCESS or not model_result.content.strip():
-            return IntelligenceResult(
-                request_id=request.request_id or "",
+        # Non-success or empty/unusable text → never SUCCESS.
+        if not model_result.ok:
+            return IntelligenceResult.model_failure(
+                request_id=request.request_id,
                 conversation_id=request.conversation_id,
-                status=IntelligenceStatus.MODEL_FAILURE,
-                response_text="",
-                error_type=model_result.error_type or "ModelInvalidResponseError",
+                error_type=model_result.error_type
+                or model_result.status.value
+                or "ModelInvalidResponseError",
                 error_message=sanitize_error_message(
                     model_result.error_message
-                    or f"Model returned status {model_result.status.value}"
+                    or f"Model returned unusable status={model_result.status.value}"
                 ),
                 model_response=model_result,
-                metadata={
-                    "stage": "2a",
-                    "pipeline": "model_only",
-                    "provider": model_result.provider,
-                    "model": model_result.model,
-                },
             )
 
-        return IntelligenceResult(
-            request_id=request.request_id or "",
+        # Preserve model content exactly — no rewriting in Stage 2C.
+        return IntelligenceResult.success(
+            request_id=request.request_id,
             conversation_id=request.conversation_id,
-            status=IntelligenceStatus.SUCCESS,
-            response_text=model_result.content,
+            content=model_result.content,
             model_response=model_result,
-            metadata={
-                "stage": "2a",
-                "pipeline": "model_only",
-                "provider": model_result.provider,
-                "model": model_result.model,
-            },
-        )
-
-    def _failure(
-        self,
-        request: IntelligenceRequest,
-        *,
-        status: IntelligenceStatus,
-        exc: BaseException,
-    ) -> IntelligenceResult:
-        return IntelligenceResult(
-            request_id=request.request_id or "",
-            conversation_id=request.conversation_id,
-            status=status,
-            error_type=type(exc).__name__,
-            error_message=sanitize_error_message(str(exc)),
-            metadata={"stage": "2a", "pipeline": "model_only"},
+            metadata=_safe_orchestration_metadata(
+                request_id=request.request_id,
+                provider=model_result.provider,
+                model=model_result.model,
+            ),
         )

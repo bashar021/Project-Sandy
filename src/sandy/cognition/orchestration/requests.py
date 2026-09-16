@@ -1,4 +1,4 @@
-"""Intelligence orchestration request contract (Stage 2A)."""
+"""Intelligence orchestration request contract (Stage 2B)."""
 
 from __future__ import annotations
 
@@ -14,13 +14,23 @@ class IntelligenceValidationError(ValueError):
     """Invalid IntelligenceRequest (empty input, bad identifiers, etc.)."""
 
 
+def new_intelligence_request_id() -> str:
+    """
+    Generate a request ID safe for observability.
+
+    Never derived from input text. Structure: ``intel-req-<hex>``.
+    """
+    return f"intel-req-{uuid4().hex}"
+
+
 @dataclass(frozen=True)
 class IntelligenceRequest:
     """
-    Normalized intelligence-turn request.
+    Immutable intelligence-turn request (Stage 2B).
 
-    Not a duplicate conversation model — carries only what orchestration needs
-    to coordinate an intelligence operation for an existing conversation.
+    Means: “perform an intelligence operation for this input.”
+    Does NOT mean: “persist this as a conversation message.”
+    ConversationTurn / ConversationService own persistence.
     """
 
     input_text: str
@@ -38,8 +48,16 @@ class IntelligenceRequest:
         object.__setattr__(self, "conversation_id", self.conversation_id.strip())
 
         if self.request_id is None:
-            object.__setattr__(self, "request_id", f"intel-req-{uuid4().hex}")
+            object.__setattr__(self, "request_id", new_intelligence_request_id())
         elif not isinstance(self.request_id, str) or not self.request_id.strip():
-            raise IntelligenceValidationError("request_id must be non-empty when provided")
+            raise IntelligenceValidationError(
+                "request_id must be non-empty when provided"
+            )
         else:
-            object.__setattr__(self, "request_id", self.request_id.strip())
+            rid = self.request_id.strip()
+            # Never allow request IDs that embed raw user input by accident.
+            if self.input_text and self.input_text in rid and len(self.input_text) > 8:
+                raise IntelligenceValidationError(
+                    "request_id must not be derived from input_text"
+                )
+            object.__setattr__(self, "request_id", rid)

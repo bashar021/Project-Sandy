@@ -21,6 +21,7 @@ from src.sandy.infrastructure.persistence.persistence import PersistenceService,
 from src.sandy.self.personality.personality import PersonalityService
 from src.sandy.cognition.planning.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
 from src.sandy.cognition.reasoning.reasoning import ReasoningEngine, ReasoningStore
+from src.sandy.cognition.orchestration import IntelligenceOrchestrator
 from src.sandy.security.authorization.security import SecurityService
 from src.sandy.infrastructure.persistence.state import SandyState
 from src.sandy.cognition.context.world import WorldStore
@@ -51,6 +52,7 @@ class SandyKernel:
         interaction: InteractionService,
         security: SecurityService,
         persistence: PersistenceService,
+        intelligence: IntelligenceOrchestrator,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -91,6 +93,7 @@ class SandyKernel:
         self.security_service = security
         self.persistence = persistence
         self.infrastructure = persistence
+        self.intelligence = intelligence
         self._started = False
         self._shutdown_done = False
 
@@ -301,6 +304,10 @@ def create_kernel(
     )
     context.initialize()
 
+    # Stage 2A: Intelligence Orchestrator receives shared ModelInterface.
+    # ConversationService → ModelInterface path remains for Stage 2F cutover.
+    intelligence = IntelligenceOrchestrator(model=model)
+
     return SandyKernel(
         config=config,
         identity=identity,
@@ -322,6 +329,7 @@ def create_kernel(
         interaction=interaction,
         security=security,
         persistence=persistence,
+        intelligence=intelligence,
     )
 
 

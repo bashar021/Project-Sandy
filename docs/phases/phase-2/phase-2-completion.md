@@ -83,10 +83,19 @@ Kernel remains the composition root. Model remains a replaceable provider.
 ## Known limitations
 
 1. Live Gemini/Ollama require environment credentials; suite is Mock-deterministic by default.
+   Live Ollama identity (“Who are you?” → Sandy) verified when `SANDY_LIVE_MODEL_TESTS=1`.
 2. Runtime custom capability executors must be re-registered after restart; built-ins survive.
 3. Intelligence `request_id` correlation is the Phase 2 audit spine; perception `correlation_id` remains interface-scoped.
 4. Formal mid-execution process-kill crash proof is not claimed.
 5. Lexical grounding only — no embeddings/RAG (Phase 3).
+6. Ordinary conversation does not automatically write durable memory; grounding applies to
+   already-persisted Memory/Knowledge (auto-extraction is Phase 3).
+
+## Identity contract
+
+Model-facing system context includes an Identity-authority contract so providers
+(Gemma/Gemini/etc.) operate **as Sandy** without hardcoding Who-are-you replies.
+See `final-state-gap-register.md` FS01.
 
 ## Phase 3 deferred
 

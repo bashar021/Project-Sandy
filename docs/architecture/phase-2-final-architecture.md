@@ -62,6 +62,12 @@ Data (model/memory/knowledge/reasoning/conversation/learning candidates)
 - Timeout → `unknown` (no blind retry).
 - Built-in capabilities survive restart; custom executors are in-process.
 
+## Identity → Model Context
+
+`ContextSnapshot.identity` (from Identity authority) is rendered into a
+model-facing **identity contract** by `build_model_messages`. Providers remain
+replaceable computation; they must not redefine Sandy’s identity.
+
 ## Compatibility shims (KEEP for Phase 2)
 
 - Orchestrator ContextService fallback when assembler not injected (tests).

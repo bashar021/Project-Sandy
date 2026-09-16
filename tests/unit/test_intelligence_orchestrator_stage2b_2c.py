@@ -196,9 +196,12 @@ def test_pipeline_calls_model_once_with_user_message_and_context():
     assert len(recorder.calls) == 1
     messages, got_ctx = recorder.calls[0]
     assert got_ctx is ctx
-    assert len(messages) == 1
-    assert messages[0].role == ModelRole.USER
-    assert messages[0].content == "Hello Sandy"
+    # Identity contract is always injected (even without ContextSnapshot).
+    assert len(messages) == 2
+    assert messages[0].role == ModelRole.SYSTEM
+    assert "You are operating as Sandy" in messages[0].content
+    assert messages[1].role == ModelRole.USER
+    assert messages[1].content == "Hello Sandy"
     assert result.status == IntelligenceStatus.SUCCESS
     assert result.response_text == "recorded-ok"
     assert result.request_id == "intel-req-pipe"

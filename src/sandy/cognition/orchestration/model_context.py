@@ -126,6 +126,48 @@ def _history_without_current(
     return history
 
 
+def _identity_system_contract(
+    identity: Any,
+    *,
+    max_field_chars: int,
+) -> str:
+    """
+    Build the model-facing identity contract from Sandy's Identity authority.
+
+    The model is computation only. Provider/model names must not redefine Sandy.
+    """
+    if not isinstance(identity, dict):
+        return ""
+    name = str(identity.get("name") or "").strip() or "Sandy"
+    identity_id = str(identity.get("identity_id") or "").strip() or "sandy-primary"
+    version = str(identity.get("version") or "").strip() or "0.1.0"
+    name = _clip(name, max_field_chars)
+    identity_id = _clip(identity_id, max_field_chars)
+    version = _clip(version, max_field_chars)
+    return "\n".join(
+        [
+            f"You are operating as {name}.",
+            f"Identity authority: name={name}; identity_id={identity_id}; version={version}.",
+            (
+                f"{name} is a persistent personal intelligence system. "
+                "You are a replaceable computation provider assisting this system."
+            ),
+            (
+                "When asked who you are, identify as "
+                f"{name} (not the underlying model provider or model name)."
+            ),
+            (
+                "Do not claim to be Gemini, Gemma, Ollama, OpenAI, Claude, or any other "
+                "provider/model identity. Provider metadata is computational detail only."
+            ),
+            (
+                "Do not invent or change Sandy's identity, permissions, principals, "
+                "approvals, capabilities, memory, or knowledge."
+            ),
+        ]
+    )
+
+
 def build_model_messages(
     request: IntelligenceRequest,
     context: ContextSnapshot | None,
@@ -148,19 +190,23 @@ def build_model_messages(
 
     system_sections: list[str] = []
 
-    # 1. Identity (safe labels only)
-    if context is not None and isinstance(context.identity, dict):
-        identity_label = context.identity.get("name") or context.identity.get(
-            "identity_id"
+    # 1. Identity contract (from Identity authority — never from the provider)
+    identity_payload = None
+    if context is not None:
+        identity_payload = getattr(context, "identity", None)
+    identity_contract = _identity_system_contract(
+        identity_payload if isinstance(identity_payload, dict) else {},
+        max_field_chars=caps.max_field_chars,
+    )
+    # Always include identity when building with a context snapshot (even empty dict).
+    # Without any context (rare unit paths), skip — orchestration normally always has context.
+    if context is not None and identity_contract:
+        system_sections.append(identity_contract)
+    elif context is None:
+        # Minimal identity contract for direct process() without context assembler.
+        system_sections.append(
+            _identity_system_contract({}, max_field_chars=caps.max_field_chars)
         )
-        identity_id = context.identity.get("identity_id")
-        parts = []
-        if identity_label:
-            parts.append(str(identity_label))
-        if identity_id and str(identity_id) != str(identity_label):
-            parts.append(f"id={identity_id}")
-        if parts:
-            system_sections.append("Identity: " + ", ".join(parts))
 
     # 1b. Conversational intelligence (Stage 6) — data only
     if context is not None and getattr(context, "conversational_state", None) is not None:

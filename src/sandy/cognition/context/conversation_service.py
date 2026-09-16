@@ -1,4 +1,4 @@
-"""Conversation orchestration — persistence + intelligence path (Stage 2F/2G)."""
+"""Conversation orchestration — persistence + intelligence path (Stage 2F/2G/6/7)."""
 
 from __future__ import annotations
 
@@ -26,6 +26,10 @@ from src.sandy.providers.models import (
 )
 
 if TYPE_CHECKING:
+    from src.sandy.cognition.context.conversation_intelligence import (
+        ConversationIntelligenceService,
+        ConversationalState,
+    )
     from src.sandy.cognition.learning.learning import LearningService
     from src.sandy.self.personality.personality import InteractionContext, PersonalityService
 
@@ -42,6 +46,7 @@ class ConversationTurnResult:
     request_id: str | None = None
     intelligence_result: IntelligenceResult | None = None
     learning_experience_id: str | None = None
+    conversational_state: Any | None = None
 
 
 class ConversationService:
@@ -49,7 +54,8 @@ class ConversationService:
     Owns conversation persistence.
 
     Stage 2F: delegates intelligence to IntelligenceOrchestrator.
-    Stage 2G: optionally records a non-blocking learning experience.
+    Stage 2G/7: optionally records non-blocking learning experiences/signals.
+    Stage 6: updates conversation-scoped intelligence state.
     Does not assemble context, run reasoning, execute Agency, or call SDKs.
     """
 
@@ -61,6 +67,7 @@ class ConversationService:
         personality_service: PersonalityService | None = None,
         intelligence: IntelligenceOrchestrator | None = None,
         learning: LearningService | None = None,
+        conversation_intelligence: ConversationIntelligenceService | None = None,
     ) -> None:
         self.store = store
         self.model = model
@@ -68,6 +75,7 @@ class ConversationService:
         self.personality_service = personality_service
         self.intelligence = intelligence
         self.learning = learning
+        self.conversation_intelligence = conversation_intelligence
 
     def create_conversation(
         self,
@@ -83,6 +91,13 @@ class ConversationService:
 
     def get_history(self, conversation_id: str) -> list[ConversationMessage]:
         return self.store.get_messages(conversation_id)
+
+    def get_conversational_state(
+        self, conversation_id: str
+    ) -> ConversationalState | None:
+        if self.conversation_intelligence is None:
+            return None
+        return self.conversation_intelligence.get_state(conversation_id)
 
     def build_short_term_context(
         self,
@@ -114,6 +129,7 @@ class ConversationService:
         - On intelligence failure, no assistant message is stored.
         - Learning failure after success does not corrupt the assistant response.
         - Never auto-executes Agency from model text.
+        - Conversation state updates never write Memory/Knowledge automatically.
         """
         if not isinstance(user_content, str) or not user_content.strip():
             raise ConversationError("Message content must be non-empty")
@@ -130,6 +146,24 @@ class ConversationService:
             role="user",
             content=user_content,
         )
+
+        conversational_state = None
+        if self.conversation_intelligence is not None:
+            recent_user = [
+                m.content
+                for m in self.store.get_recent_messages(
+                    conversation_id, limit=self.context_window
+                )
+                if m.role == "user"
+            ]
+            try:
+                conversational_state = self.conversation_intelligence.analyze_and_save(
+                    conversation_id=conversation_id,
+                    user_text=user_content,
+                    recent_user_texts=recent_user,
+                )
+            except Exception:  # noqa: BLE001 — state must not block turns
+                conversational_state = None
 
         interaction_context = self.build_interaction_context(conversation_id)
         request_id = new_intelligence_request_id()
@@ -163,6 +197,8 @@ class ConversationService:
         learning_experience_id = self._record_learning_safely(
             request_id=request_id,
             conversation_id=conversation_id,
+            user_content=user_content,
+            conversational_state=conversational_state,
         )
 
         return ConversationTurnResult(
@@ -174,6 +210,7 @@ class ConversationService:
             request_id=request_id,
             intelligence_result=result,
             learning_experience_id=learning_experience_id,
+            conversational_state=conversational_state,
         )
 
     def _record_learning_safely(
@@ -181,8 +218,9 @@ class ConversationService:
         *,
         request_id: str,
         conversation_id: str,
+        user_content: str | None = None,
+        conversational_state: Any | None = None,
     ) -> str | None:
-        """Stage 2G: non-blocking learning. Never writes Memory/Knowledge."""
         if self.learning is None:
             return None
         try:
@@ -191,22 +229,27 @@ class ConversationService:
                 conversation_id=conversation_id,
                 success=True,
             )
+            if (
+                experience is not None
+                and user_content is not None
+                and hasattr(self.learning, "ingest_conversation_turn")
+            ):
+                self.learning.ingest_conversation_turn(
+                    request_id=request_id,
+                    conversation_id=conversation_id,
+                    user_content=user_content,
+                    conversational_state=conversational_state,
+                    experience_id=experience.experience_id,
+                )
             return experience.experience_id if experience is not None else None
-        except Exception:  # noqa: BLE001 — learning must not reverse success
+        except Exception:  # noqa: BLE001 — learning must not fail the turn
             return None
 
-    @staticmethod
-    def _raise_intelligence_failure(result: IntelligenceResult) -> None:
-        message = result.error_message or f"Intelligence status={result.status.value}"
-        provider = (
-            result.model_response.provider
-            if result.model_response is not None
-            else None
-        )
+    def _raise_intelligence_failure(self, result: IntelligenceResult) -> None:
+        message = result.error_message or "Intelligence operation failed"
         if result.status == IntelligenceStatus.MODEL_FAILURE:
-            if result.error_type == "ModelTimeoutError":
-                raise ModelTimeoutError(message, provider=provider)
-            raise ModelProviderError(message, provider=provider)
-        if result.status == IntelligenceStatus.VALIDATION_FAILURE:
-            raise ConversationError(message)
+            error_type = (result.error_type or "").lower()
+            if "timeout" in error_type:
+                raise ModelTimeoutError(message)
+            raise ModelProviderError(message)
         raise ConversationError(message)

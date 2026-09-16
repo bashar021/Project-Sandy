@@ -19,6 +19,9 @@ from src.sandy.cognition.orchestration.requests import IntelligenceRequest
 
 if TYPE_CHECKING:
     from src.sandy.cognition.context.context import ContextService
+    from src.sandy.cognition.context.conversation_intelligence import (
+        ConversationIntelligenceService,
+    )
     from src.sandy.cognition.knowledge.knowledge import KnowledgeStore
 
 
@@ -105,6 +108,7 @@ class ContextAssembler:
         knowledge_store: KnowledgeStore | None = None,
         memory_grounding: MemoryGroundingService | None = None,
         knowledge_grounding: KnowledgeGroundingService | None = None,
+        conversation_intelligence: ConversationIntelligenceService | None = None,
         limits: ContextAssemblyLimits | None = None,
     ) -> None:
         if context_service is None:
@@ -113,6 +117,7 @@ class ContextAssembler:
         self._knowledge = knowledge_store
         self._memory_grounding = memory_grounding
         self._knowledge_grounding = knowledge_grounding
+        self._conversation_intelligence = conversation_intelligence
         self.limits = limits or ContextAssemblyLimits()
 
     @property
@@ -216,6 +221,17 @@ class ContextAssembler:
         if grounded_knowledge:
             sources.append("knowledge")
 
+        conversational_state = None
+        if self._conversation_intelligence is not None:
+            try:
+                conversational_state = self._conversation_intelligence.get_state(
+                    request.conversation_id
+                )
+            except Exception:  # noqa: BLE001 — optional
+                conversational_state = None
+            if conversational_state is not None:
+                sources.append("conversation_intelligence")
+
         interaction = CurrentInteraction(
             input_text=request.input_text,
             request_id=str(request.request_id),
@@ -271,6 +287,7 @@ class ContextAssembler:
             ),
             assembly_sources=tuple(sources),
             memory_query=request.input_text,
+            conversational_state=conversational_state,
         )
 
     def _select_knowledge(self, query: str) -> list[Any]:

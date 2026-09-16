@@ -8,6 +8,12 @@ from .assembly import (
     ContextAssemblyError,
     ContextAssemblyLimits,
 )
+from .conversation_intelligence import (
+    ConversationIntelligenceService,
+    ConversationalState,
+    analyze_turn,
+    classify_intent,
+)
 from .grounding import (
     GroundingError,
     GroundingRequest,

@@ -45,6 +45,8 @@ CORE_DOMAIN_TABLES = frozenset(
         "agent_definitions",
         "experiences",
         "learning_signals",
+        "learning_candidates",
+        "conversation_thread_state",
         "security_principals",
         "security_policies",
         "security_permissions",

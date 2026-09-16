@@ -13,6 +13,9 @@ from src.sandy.cognition.context.grounding import (
     KnowledgeGroundingService,
     MemoryGroundingService,
 )
+from src.sandy.cognition.context.conversation_intelligence import (
+    ConversationIntelligenceService,
+)
 from src.sandy.cognition.context.world import WorldStore
 from src.sandy.self.goals.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.core.identity.identity import SandyIdentity, load_or_create_identity
@@ -193,6 +196,9 @@ def create_kernel(
     conversation_store = ConversationStore(state)
     conversation_store.initialize()
 
+    conversation_intelligence = ConversationIntelligenceService(state)
+    conversation_intelligence.initialize()
+
     personality = PersonalityService(state)
     personality.initialize()
 
@@ -207,6 +213,7 @@ def create_kernel(
         context_window=config.conversation_context_window,
         personality_service=personality,
         intelligence=None,
+        conversation_intelligence=conversation_intelligence,
     )
 
     goals = GoalsService(
@@ -271,6 +278,7 @@ def create_kernel(
         recent_experience_limit=config.recent_experience_limit,
         recent_learning_signal_limit=config.recent_learning_signal_limit,
         security_service=security,
+        personality_service=personality,
     )
     learning.initialize()
 
@@ -316,12 +324,13 @@ def create_kernel(
     memory_grounding = MemoryGroundingService(memory)
     knowledge_grounding = KnowledgeGroundingService(knowledge)
 
-    # Stage 3/4: ContextAssembler selects/bounds context + grounded memory/knowledge.
+    # Stage 3/4/6: ContextAssembler selects/bounds context + grounded memory/knowledge.
     context_assembler = ContextAssembler(
         context,
         knowledge_store=knowledge,
         memory_grounding=memory_grounding,
         knowledge_grounding=knowledge_grounding,
+        conversation_intelligence=conversation_intelligence,
         limits=ContextAssemblyLimits(
             max_recent_conversation=config.conversation_context_window,
             max_goals=config.max_context_plans,

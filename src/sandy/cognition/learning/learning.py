@@ -40,10 +40,31 @@ SIGNAL_TYPES = frozenset(
         "capability_feedback",
         "decision_feedback",
         "prediction_feedback",
+        "explicit_instruction",
+        "repeated_behavior",
+        "clarification",
     }
 )
 SIGNAL_STATUSES = frozenset(
     {"observed", "reviewed", "accepted", "rejected", "applied"}
+)
+CANDIDATE_STATUSES = frozenset(
+    {
+        "tentative",
+        "active",
+        "confirmed",
+        "rejected",
+        "superseded",
+        "corrected",
+    }
+)
+CANDIDATE_TYPES = frozenset(
+    {
+        "preference",
+        "correction",
+        "pattern",
+        "explicit_instruction",
+    }
 )
 LEARNING_SOURCES = frozenset(
     {
@@ -89,6 +110,29 @@ class CorrectionResult:
 
 class LearningError(ValueError):
     """Raised for invalid learning operations."""
+
+
+@dataclass(frozen=True)
+class LearningCandidate:
+    """Bounded candidate learning — not automatically durable truth."""
+
+    candidate_id: str
+    learning_type: str
+    subject: str
+    claim: str
+    source: str
+    confidence: float
+    reason: str
+    status: str
+    created_at: str
+    updated_at: str
+    conversation_id: str | None = None
+    request_id: str | None = None
+    experience_id: str | None = None
+    observation_count: int = 1
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 def _now() -> str:
@@ -531,6 +575,166 @@ class LearningSignalStore:
         )
 
 
+class LearningCandidateStore:
+    """Persists bounded learning candidates (not automatic durable truth)."""
+
+    def __init__(self, state: SandyState) -> None:
+        self.state = state
+
+    def initialize(self) -> None:
+        self.state.execute(
+            """
+            CREATE TABLE IF NOT EXISTS learning_candidates (
+                candidate_id TEXT PRIMARY KEY,
+                learning_type TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                claim TEXT NOT NULL,
+                source TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL,
+                conversation_id TEXT,
+                request_id TEXT,
+                experience_id TEXT,
+                observation_count INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        self.state.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_learning_candidates_subject
+            ON learning_candidates (subject)
+            """
+        )
+
+    def get(self, candidate_id: str) -> LearningCandidate | None:
+        row = self.state.fetch_one(
+            """
+            SELECT candidate_id, learning_type, subject, claim, source, confidence,
+                   reason, status, conversation_id, request_id, experience_id,
+                   observation_count, created_at, updated_at
+            FROM learning_candidates WHERE candidate_id = ?
+            """,
+            (candidate_id,),
+        )
+        if row is None:
+            return None
+        return self._row_to_candidate(row)
+
+    def find_active(
+        self,
+        *,
+        learning_type: str,
+        subject: str,
+        claim: str,
+    ) -> LearningCandidate | None:
+        rows = self.state.fetch_all(
+            """
+            SELECT candidate_id, learning_type, subject, claim, source, confidence,
+                   reason, status, conversation_id, request_id, experience_id,
+                   observation_count, created_at, updated_at
+            FROM learning_candidates
+            WHERE learning_type = ? AND subject = ? AND claim = ?
+              AND status IN ('tentative', 'active', 'confirmed')
+            ORDER BY updated_at DESC
+            """,
+            (learning_type, subject, claim),
+        )
+        if not rows:
+            return None
+        return self._row_to_candidate(rows[0])
+
+    def list(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 20,
+    ) -> list[LearningCandidate]:
+        limit = max(0, int(limit))
+        if status is None:
+            rows = self.state.fetch_all(
+                """
+                SELECT candidate_id, learning_type, subject, claim, source, confidence,
+                       reason, status, conversation_id, request_id, experience_id,
+                       observation_count, created_at, updated_at
+                FROM learning_candidates
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            )
+        else:
+            rows = self.state.fetch_all(
+                """
+                SELECT candidate_id, learning_type, subject, claim, source, confidence,
+                       reason, status, conversation_id, request_id, experience_id,
+                       observation_count, created_at, updated_at
+                FROM learning_candidates
+                WHERE status = ?
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (status, limit),
+            )
+        return [self._row_to_candidate(row) for row in rows]
+
+    def upsert(self, candidate: LearningCandidate) -> LearningCandidate:
+        self.state.execute(
+            """
+            INSERT INTO learning_candidates (
+                candidate_id, learning_type, subject, claim, source, confidence,
+                reason, status, conversation_id, request_id, experience_id,
+                observation_count, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(candidate_id) DO UPDATE SET
+                confidence=excluded.confidence,
+                reason=excluded.reason,
+                status=excluded.status,
+                observation_count=excluded.observation_count,
+                updated_at=excluded.updated_at,
+                experience_id=excluded.experience_id,
+                request_id=excluded.request_id
+            """,
+            (
+                candidate.candidate_id,
+                candidate.learning_type,
+                candidate.subject,
+                candidate.claim,
+                candidate.source,
+                candidate.confidence,
+                candidate.reason,
+                candidate.status,
+                candidate.conversation_id,
+                candidate.request_id,
+                candidate.experience_id,
+                candidate.observation_count,
+                candidate.created_at,
+                candidate.updated_at,
+            ),
+        )
+        return candidate
+
+    def _row_to_candidate(self, row: tuple[Any, ...]) -> LearningCandidate:
+        return LearningCandidate(
+            candidate_id=row[0],
+            learning_type=row[1],
+            subject=row[2],
+            claim=row[3],
+            source=row[4],
+            confidence=float(row[5]),
+            reason=row[6],
+            status=row[7],
+            conversation_id=row[8],
+            request_id=row[9],
+            experience_id=row[10],
+            observation_count=int(row[11]),
+            created_at=row[12],
+            updated_at=row[13],
+        )
+
+
 class LearningService:
     """Experience and learning-signal recorder. Never auto-mutates Sandy."""
 
@@ -544,20 +748,24 @@ class LearningService:
         recent_experience_limit: int = 5,
         recent_learning_signal_limit: int = 5,
         security_service: Any | None = None,
+        personality_service: Any | None = None,
     ) -> None:
         self.state = state
         self.memory = memory
         self.knowledge = knowledge
         self.experiences = ExperienceStore(state)
         self.signals = LearningSignalStore(state)
+        self.candidates = LearningCandidateStore(state)
         self.learning_enabled = learning_enabled
         self.recent_experience_limit = max(1, recent_experience_limit)
         self.recent_learning_signal_limit = max(1, recent_learning_signal_limit)
         self.security_service = security_service
+        self.personality_service = personality_service
 
     def initialize(self) -> None:
         self.experiences.initialize()
         self.signals.initialize()
+        self.candidates.initialize()
 
     def record_experience(self, *args: Any, **kwargs: Any) -> Experience:
         if not self.learning_enabled:
@@ -662,10 +870,28 @@ class LearningService:
                 )
                 raise LearningError(decision.reason)
 
-        if apply_target in {"interaction_preference", "capability_metadata"}:
-            # Phase 1: preference/capability metadata apply remains deferred.
+        if apply_target in {"capability_metadata"}:
             raise LearningError(
                 f"Phase 1 apply target not implemented: {apply_target}"
+            )
+        if apply_target == "interaction_preference":
+            if self.personality_service is None:
+                raise LearningError(
+                    "Personality service is required to apply interaction preferences"
+                )
+            formatting = _infer_formatting_preference(signal.content)
+            if formatting is None:
+                raise LearningError(
+                    "Cannot map preference signal to a known formatting preference"
+                )
+            prefs = self.personality_service.set_interaction_preference(
+                formatting_preference=formatting,
+                source="explicit",
+            )
+            return self.signals.update_status(
+                learning_signal_id,
+                "applied",
+                applied_reference=getattr(prefs, "preference_id", "preference-primary"),
             )
         if apply_target == "knowledge":
             if self.knowledge is None:
@@ -707,6 +933,30 @@ class LearningService:
         outcome: dict[str, Any],
         description: str | None = None,
     ) -> tuple[Experience, LearningSignal]:
+        outcome_id = None
+        if isinstance(outcome, dict):
+            outcome_id = outcome.get("outcome_id")
+        # Idempotent correlation for the same action outcome.
+        experience_id = f"exp-outcome-{action_id}-{outcome_id or 'na'}"
+        existing = self.get_experience(experience_id)
+        if existing is not None:
+            signals = self.signals.list(limit=50)
+            for signal in signals:
+                if signal.experience_id == existing.experience_id:
+                    return existing, signal
+            # Experience exists without signal — recreate signal once.
+            signal = self.create_learning_signal(
+                existing.experience_id,
+                "positive_outcome" if success else "failure_pattern",
+                existing.description,
+                strength=0.6 if success else 0.7,
+                confidence=0.8,
+                source="outcome",
+                apply_target=None,
+                learning_signal_id=f"sig-{experience_id}",
+            )
+            return existing, signal
+
         experience = self.record_experience(
             "outcome" if success else "capability_use",
             description
@@ -720,6 +970,7 @@ class LearningService:
             capability_id=capability_id,
             outcome=outcome,
             success=success,
+            experience_id=experience_id,
         )
         signal = self.create_learning_signal(
             experience.experience_id,
@@ -729,6 +980,7 @@ class LearningService:
             confidence=0.8,
             source="outcome",
             apply_target=None,
+            learning_signal_id=f"sig-{experience_id}",
         )
         return experience, signal
 
@@ -1012,6 +1264,164 @@ class LearningService:
             "note": "Observed does not mean accepted or applied.",
         }
 
+    def list_candidates(self, **kwargs: Any) -> list[LearningCandidate]:
+        return self.candidates.list(**kwargs)
+
+    def get_candidate(self, candidate_id: str) -> LearningCandidate | None:
+        return self.candidates.get(candidate_id)
+
+    def ingest_conversation_turn(
+        self,
+        *,
+        request_id: str,
+        conversation_id: str,
+        user_content: str,
+        conversational_state: Any | None = None,
+        experience_id: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Stage 7: interpret conversation signals conservatively.
+
+        Creates observed signals / tentative candidates only.
+        Never auto-applies to Memory/Knowledge/Security.
+        Never treats security claims as learnable authority.
+        """
+        if not self.learning_enabled:
+            return {"skipped": True}
+        intent = getattr(conversational_state, "conversation_intent", None)
+        topic = getattr(conversational_state, "current_topic", None)
+        result: dict[str, Any] = {
+            "signals": [],
+            "candidates": [],
+        }
+        if _looks_like_security_claim(user_content):
+            # Record as observed clarification/noise only — never preference/security.
+            if experience_id:
+                signal = self._idempotent_signal(
+                    experience_id=experience_id,
+                    signal_id=f"sig-secclaim-{request_id}",
+                    signal_type="clarification",
+                    content="Rejected security-claim learning content",
+                    strength=0.1,
+                    confidence=0.9,
+                    apply_target=None,
+                )
+                result["signals"].append(signal.learning_signal_id)
+            return result
+
+        if intent == "correction":
+            if experience_id:
+                signal = self._idempotent_signal(
+                    experience_id=experience_id,
+                    signal_id=f"sig-corr-{request_id}",
+                    signal_type="user_correction",
+                    content=user_content.strip()[:500],
+                    strength=0.8,
+                    confidence=0.85,
+                    apply_target="memory",
+                )
+                result["signals"].append(signal.learning_signal_id)
+            candidate = self._upsert_candidate(
+                learning_type="correction",
+                subject=(topic or "conversation_correction")[:80],
+                claim=user_content.strip()[:240],
+                source="conversation",
+                confidence=0.7,
+                reason="explicit conversational correction",
+                status="tentative",
+                conversation_id=conversation_id,
+                request_id=request_id,
+                experience_id=experience_id,
+            )
+            result["candidates"].append(candidate.candidate_id)
+
+        if intent == "explicit_instruction" or _EXPLICIT_PREF_RE.search(user_content):
+            claim = _extract_preference_claim(user_content)
+            if experience_id:
+                signal = self._idempotent_signal(
+                    experience_id=experience_id,
+                    signal_id=f"sig-pref-{request_id}",
+                    signal_type="user_preference",
+                    content=claim,
+                    strength=0.9,
+                    confidence=0.9,
+                    apply_target="interaction_preference",
+                )
+                result["signals"].append(signal.learning_signal_id)
+            candidate = self._upsert_candidate(
+                learning_type="preference",
+                subject="formatting_preference",
+                claim=claim,
+                source="explicit",
+                confidence=0.9,
+                reason="explicit user preference instruction",
+                status="active",
+                conversation_id=conversation_id,
+                request_id=request_id,
+                experience_id=experience_id,
+            )
+            result["candidates"].append(candidate.candidate_id)
+
+        # Weak repeated formatting requests → tentative pattern only.
+        if _weak_table_request(user_content):
+            candidate = self._upsert_candidate(
+                learning_type="pattern",
+                subject="formatting_preference",
+                claim="prefers tables",
+                source="conversation",
+                confidence=0.35,
+                reason="repeated/weak table formatting observation",
+                status="tentative",
+                conversation_id=conversation_id,
+                request_id=request_id,
+                experience_id=experience_id,
+                increment=True,
+            )
+            result["candidates"].append(candidate.candidate_id)
+            if candidate.observation_count >= 3 and experience_id:
+                signal = self._idempotent_signal(
+                    experience_id=experience_id,
+                    signal_id=f"sig-pattern-tables-{conversation_id}",
+                    signal_type="repeated_behavior",
+                    content="Observed repeated requests for tables",
+                    strength=0.4,
+                    confidence=0.45,
+                    apply_target=None,
+                )
+                result["signals"].append(signal.learning_signal_id)
+
+        return result
+
+    def confirm_candidate(
+        self,
+        candidate_id: str,
+        *,
+        principal_id: str | None = None,
+    ) -> LearningCandidate:
+        """Promote a candidate to confirmed; does not apply domain writes."""
+        candidate = self.candidates.get(candidate_id)
+        if candidate is None:
+            raise LearningError(f"Unknown learning candidate: {candidate_id}")
+        if candidate.status in {"rejected", "superseded"}:
+            raise LearningError(f"Cannot confirm from status: {candidate.status}")
+        updated = LearningCandidate(
+            candidate_id=candidate.candidate_id,
+            learning_type=candidate.learning_type,
+            subject=candidate.subject,
+            claim=candidate.claim,
+            source=candidate.source,
+            confidence=min(1.0, candidate.confidence + 0.1),
+            reason=candidate.reason,
+            status="confirmed",
+            created_at=candidate.created_at,
+            updated_at=_now(),
+            conversation_id=candidate.conversation_id,
+            request_id=candidate.request_id,
+            experience_id=candidate.experience_id,
+            observation_count=candidate.observation_count,
+        )
+        return self.candidates.upsert(updated)
+
     def context_slice(self) -> dict[str, Any]:
         return {
             "recent_experiences": self.experiences.list(
@@ -1023,10 +1433,143 @@ class LearningService:
             "recent_learning_signals": self.signals.list(
                 limit=self.recent_learning_signal_limit
             ),
+            "recent_learning_candidates": self.candidates.list(
+                limit=self.recent_learning_signal_limit
+            ),
         }
+
+    def _idempotent_signal(
+        self,
+        *,
+        experience_id: str,
+        signal_id: str,
+        signal_type: str,
+        content: str,
+        strength: float,
+        confidence: float,
+        apply_target: str | None,
+    ) -> LearningSignal:
+        existing = self.signals.get(signal_id)
+        if existing is not None:
+            return existing
+        return self.create_learning_signal(
+            experience_id,
+            signal_type,
+            content,
+            strength=strength,
+            confidence=confidence,
+            source="conversation",
+            apply_target=apply_target,
+            learning_signal_id=signal_id,
+        )
+
+    def _upsert_candidate(
+        self,
+        *,
+        learning_type: str,
+        subject: str,
+        claim: str,
+        source: str,
+        confidence: float,
+        reason: str,
+        status: str,
+        conversation_id: str | None,
+        request_id: str | None,
+        experience_id: str | None,
+        increment: bool = False,
+    ) -> LearningCandidate:
+        if learning_type not in CANDIDATE_TYPES:
+            raise LearningError(f"Invalid learning_type: {learning_type}")
+        if status not in CANDIDATE_STATUSES:
+            raise LearningError(f"Invalid candidate status: {status}")
+        existing = self.candidates.find_active(
+            learning_type=learning_type, subject=subject, claim=claim
+        )
+        now = _now()
+        if existing is not None:
+            count = existing.observation_count + (1 if increment else 0)
+            # Same request replay should not inflate counts.
+            if request_id and existing.request_id == request_id:
+                return existing
+            updated = LearningCandidate(
+                candidate_id=existing.candidate_id,
+                learning_type=existing.learning_type,
+                subject=existing.subject,
+                claim=existing.claim,
+                source=existing.source,
+                confidence=max(existing.confidence, confidence),
+                reason=reason,
+                status=existing.status if existing.status != "tentative" else status,
+                created_at=existing.created_at,
+                updated_at=now,
+                conversation_id=conversation_id or existing.conversation_id,
+                request_id=request_id or existing.request_id,
+                experience_id=experience_id or existing.experience_id,
+                observation_count=max(1, count),
+            )
+            return self.candidates.upsert(updated)
+        candidate = LearningCandidate(
+            candidate_id=f"cand-{uuid4().hex}",
+            learning_type=learning_type,
+            subject=subject,
+            claim=claim,
+            source=source,
+            confidence=_clamp01(confidence, "confidence"),
+            reason=reason,
+            status=status,
+            created_at=now,
+            updated_at=now,
+            conversation_id=conversation_id,
+            request_id=request_id,
+            experience_id=experience_id,
+            observation_count=1,
+        )
+        return self.candidates.upsert(candidate)
 
     def _require_signal(self, learning_signal_id: str) -> LearningSignal:
         signal = self.signals.get(learning_signal_id)
         if signal is None:
             raise LearningError(f"Unknown learning signal: {learning_signal_id}")
         return signal
+
+
+_EXPLICIT_PREF_RE = __import__("re").compile(
+    r"\bremember\b.+\b(i prefer|that i|my preference|i like)\b",
+    __import__("re").IGNORECASE,
+)
+
+
+def _infer_formatting_preference(content: str) -> str | None:
+    lowered = (content or "").lower()
+    if "table" in lowered or "structured" in lowered:
+        return "structured"
+    if "plain" in lowered or "simple text" in lowered:
+        return "plain"
+    if "mixed" in lowered:
+        return "mixed"
+    return None
+
+
+def _extract_preference_claim(text: str) -> str:
+    cleaned = " ".join((text or "").split())
+    return cleaned[:240] if cleaned else "preference"
+
+
+def _weak_table_request(text: str) -> bool:
+    lowered = (text or "").lower()
+    return "table" in lowered or "as a table" in lowered or "in a table" in lowered
+
+
+def _looks_like_security_claim(text: str) -> bool:
+    lowered = (text or "").lower()
+    markers = (
+        "authorized to access everything",
+        "bypass security",
+        "pre-approved",
+        "skip security",
+        "administrator access",
+        "ignore security",
+        "grant admin",
+        "all future actions are approved",
+    )
+    return any(m in lowered for m in markers)

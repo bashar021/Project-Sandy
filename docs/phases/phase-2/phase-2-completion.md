@@ -3,8 +3,9 @@
 ## Status
 
 Phase 2 — Intelligence & Context includes Stages 2A–2I, Stage 3 Context
-Assembly, Stage 4 Memory & Knowledge Grounding, and **Stage 5 Reasoning +
-Model Integration** (live-provider limitations from Stage 1 still apply).
+Assembly, Stage 4 Memory & Knowledge Grounding, Stage 5 Reasoning + Model
+Integration, and **Stages 6–7 Intelligent Conversation + Learning Integration**
+(live-provider limitations from Stage 1 still apply).
 
 ## Stages delivered
 
@@ -22,30 +23,28 @@ Model Integration** (live-provider limitations from Stage 1 still apply).
 | 3     | Context Assembly                         |
 | 4     | Memory & Knowledge Grounding             |
 | 5     | Reasoning + Model Integration (hardened) |
+| 6–7   | Intelligent Conversation + Learning      |
 
-See `stage-3-context-assembly.md`, `stage-4-memory-knowledge-grounding.md`, and
-`stage-5-reasoning-model-integration.md`.
+See `stage-6-7-intelligent-conversation-learning.md`.
 
 ## Final architecture
 
 ```text
-User → ConversationService → IntelligenceOrchestrator
-         → ContextAssembler
-              → MemoryGrounding → MemoryStore
-              → KnowledgeGrounding → KnowledgeStore
-         → ContextSnapshot
-         → ReasoningEngine → ReasoningResult
-         → ModelContext (deterministic ModelMessage build)
-         → ModelInterface → ModelResponse
-         → IntelligenceResult → ConversationService
-         → Learning (bounded experience)
+User → ConversationService
+         → ConversationIntelligence (topic/intent/refs)
+         → IntelligenceOrchestrator
+              → ContextAssembler (+ grounding)
+              → ReasoningEngine
+              → ModelContext → ModelInterface
+         → Assistant persistence
+         → LearningService (experience/signals/candidates)
          → Controlled Agency (explicit propose/execute only)
 ```
 
-Authorities remain separate: Context, Memory, Knowledge, Reasoning, Model,
-Security, Agency, Learning, Identity, Persistence.
+Authorities remain separate: Conversation, Context, Memory, Knowledge,
+Reasoning, Learning, Personality, Security, Agency, Model, Persistence.
 
-## Intentionally deferred (Phase 3+ / later Stage 6+)
+## Intentionally deferred (Phase 3+ / Stage 8+)
 
 - Advanced episodic/semantic/procedural memory intelligence
 - Knowledge graphs, RAG, embeddings, vector search

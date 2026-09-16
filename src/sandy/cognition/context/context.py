@@ -122,6 +122,8 @@ class ContextSnapshot:
     current_interaction: CurrentInteraction | None = None
     relevant_knowledge: list[Any] = field(default_factory=list)
     assembly_sources: tuple[str, ...] = ()
+    # Stage 6 — conversation-scoped intelligence (not durable memory).
+    conversational_state: Any | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -245,6 +247,12 @@ class ContextSnapshot:
             ),
             "relevant_knowledge": model_dicts(self.relevant_knowledge),
             "assembly_sources": list(self.assembly_sources),
+            "conversational_state": (
+                self.conversational_state.to_dict()
+                if self.conversational_state is not None
+                and hasattr(self.conversational_state, "to_dict")
+                else self.conversational_state
+            ),
         }
 
 

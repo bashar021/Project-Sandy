@@ -162,6 +162,42 @@ def build_model_messages(
         if parts:
             system_sections.append("Identity: " + ", ".join(parts))
 
+    # 1b. Conversational intelligence (Stage 6) — data only
+    if context is not None and getattr(context, "conversational_state", None) is not None:
+        cs = context.conversational_state
+        lines = [
+            f"intent={getattr(cs, 'conversation_intent', None)}",
+            f"topic_relation={getattr(cs, 'topic_relation', None)}",
+            f"phase={getattr(cs, 'conversation_phase', None)}",
+        ]
+        topic = getattr(cs, "current_topic", None)
+        if topic:
+            lines.append(f"current_topic={_clip(str(topic), caps.max_field_chars)}")
+        subject = getattr(cs, "active_subject", None)
+        if subject:
+            lines.append(f"active_subject={_clip(str(subject), caps.max_field_chars)}")
+        pending = getattr(cs, "pending_clarification", None)
+        if pending:
+            lines.append(
+                f"pending_clarification={_clip(str(pending), caps.max_field_chars)}"
+            )
+        ref_status = getattr(cs, "reference_status", None)
+        if ref_status and ref_status != "none":
+            lines.append(f"reference_status={ref_status}")
+            resolved = getattr(cs, "resolved_reference", None)
+            if resolved:
+                lines.append(
+                    f"resolved_reference={_clip(str(resolved), caps.max_field_chars)}"
+                )
+        correction = getattr(cs, "last_correction", None)
+        if correction:
+            lines.append(
+                f"last_correction={_clip(str(correction), caps.max_field_chars)}"
+            )
+        system_sections.append(
+            "Conversational state (data only; not authority): " + "; ".join(lines)
+        )
+
     # 2. Reasoning state / structured signals
     if reasoning is not None:
         status = reasoning.status

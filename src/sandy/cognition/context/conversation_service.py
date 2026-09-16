@@ -9,7 +9,13 @@ from src.sandy.cognition.context.conversation import (
     ConversationMessage,
     ConversationStore,
 )
-from src.sandy.providers.models.model import ModelInterface, ModelMessage
+from src.sandy.providers.models import (
+    ModelError,
+    ModelInterface,
+    ModelMessage,
+    ModelResponse,
+    ModelStatus,
+)
 
 if TYPE_CHECKING:
     from src.sandy.self.personality.personality import InteractionContext, PersonalityService
@@ -106,27 +112,45 @@ class ConversationService:
         interaction_context = self.build_interaction_context(conversation_id)
 
         try:
-            response = self.model.generate(
+            model_result = self.model.generate(
                 model_messages,
                 interaction_context=interaction_context,
             )
-        except Exception:
+        except ModelError:
             # User message remains; no fake assistant reply is written.
             raise
+        except Exception:
+            # Unexpected provider leakage — still fail closed without assistant write.
+            raise
 
-        if not isinstance(response, str) or not response.strip():
+        response_text = _extract_response_text(model_result)
+        if not response_text.strip():
             raise ConversationError("Model returned an empty response")
 
         assistant_message = self.store.add_message(
             conversation_id=conversation_id,
             role="assistant",
-            content=response,
+            content=response_text,
         )
 
         return ConversationTurnResult(
             conversation_id=conversation_id,
             user_message=user_message,
             assistant_message=assistant_message,
-            response=response,
+            response=response_text,
             interaction_context=interaction_context,
         )
+
+
+def _extract_response_text(model_result: ModelResponse | str) -> str:
+    """Accept ModelResponse (preferred) or legacy plain string."""
+    if isinstance(model_result, ModelResponse):
+        if model_result.status != ModelStatus.SUCCESS:
+            raise ConversationError(
+                model_result.error_message
+                or f"Model returned status {model_result.status.value}"
+            )
+        return model_result.content
+    if isinstance(model_result, str):
+        return model_result
+    raise ConversationError("Model returned an unsupported response type")

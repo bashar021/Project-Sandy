@@ -62,6 +62,41 @@ class SandyConfig:
     default_interface_id: str = "interface-text"
     interaction_event_limit: int = 50
 
+    # Phase 2 Stage 1 — Model provider foundation.
+    # Credentials (GEMINI_API_KEY) are read from the environment only and are
+    # never stored on SandyConfig / SQLite / logs.
+    model_provider: str = "mock"
+    model_name: str = ""
+    model_temperature: float = 0.7
+    model_max_tokens: int = 1024
+    model_timeout: float = 30.0
+    model_max_retries: int = 0
+    ollama_base_url: str = "http://127.0.0.1:11434"
+
 
 def get_config() -> SandyConfig:
-    return SandyConfig()
+    """Load SandyConfig, overlaying model settings from environment when set."""
+    import os
+
+    def env(name: str) -> str | None:
+        value = os.environ.get(name)
+        if value is None or not str(value).strip():
+            return None
+        return str(value).strip()
+
+    overrides: dict = {}
+    if env("MODEL_PROVIDER") is not None:
+        overrides["model_provider"] = env("MODEL_PROVIDER")
+    if env("MODEL_NAME") is not None:
+        overrides["model_name"] = env("MODEL_NAME")
+    if env("MODEL_TEMPERATURE") is not None:
+        overrides["model_temperature"] = float(env("MODEL_TEMPERATURE"))  # type: ignore[arg-type]
+    if env("MODEL_MAX_TOKENS") is not None:
+        overrides["model_max_tokens"] = int(env("MODEL_MAX_TOKENS"))  # type: ignore[arg-type]
+    if env("MODEL_TIMEOUT") is not None:
+        overrides["model_timeout"] = float(env("MODEL_TIMEOUT"))  # type: ignore[arg-type]
+    if env("MODEL_MAX_RETRIES") is not None:
+        overrides["model_max_retries"] = int(env("MODEL_MAX_RETRIES"))  # type: ignore[arg-type]
+    if env("OLLAMA_BASE_URL") is not None:
+        overrides["ollama_base_url"] = env("OLLAMA_BASE_URL")
+    return SandyConfig(**overrides)

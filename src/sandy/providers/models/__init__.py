@@ -1,2 +1,52 @@
-"""Model providers package."""
-from .model import *
+"""Model providers package — public Stage 1 API."""
+
+from .configuration import (
+    ModelProviderConfig,
+    gemini_api_key_from_env,
+    load_model_provider_config,
+)
+from .errors import (
+    ModelAuthenticationError,
+    ModelConfigurationError,
+    ModelError,
+    ModelInvalidResponseError,
+    ModelProviderError,
+    ModelRateLimitError,
+    ModelTimeoutError,
+)
+from .factory import create_model_provider
+from .failing import FailingModel
+from .interface import ModelInterface
+from .messages import ModelMessage, ModelRole, normalize_role
+from .mock import MockModel
+from .observability import ModelCallRecord, ModelCallRecorder
+from .providers.gemini import GeminiAdapter
+from .providers.ollama import OllamaAdapter
+from .responses import ModelResponse, ModelStatus, ModelUsage
+
+__all__ = [
+    "FailingModel",
+    "GeminiAdapter",
+    "ModelAuthenticationError",
+    "ModelCallRecord",
+    "ModelCallRecorder",
+    "ModelConfigurationError",
+    "ModelError",
+    "ModelInterface",
+    "ModelInvalidResponseError",
+    "ModelMessage",
+    "ModelProviderConfig",
+    "ModelProviderError",
+    "ModelRateLimitError",
+    "ModelResponse",
+    "ModelRole",
+    "ModelStatus",
+    "ModelTimeoutError",
+    "ModelUsage",
+    "MockModel",
+    "OllamaAdapter",
+    "create_model_provider",
+    "gemini_api_key_from_env",
+    "load_model_provider_config",
+    "normalize_role",
+]

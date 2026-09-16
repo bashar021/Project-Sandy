@@ -4,7 +4,7 @@ import pytest
 
 from src.sandy.cognition.context import ConversationStore
 from src.sandy.cognition.context import ConversationService
-from src.sandy.providers.models import FailingModel
+from src.sandy.providers.models import FailingModel, ModelProviderError
 
 
 def test_model_failure_keeps_user_message_and_no_assistant_reply(
@@ -17,7 +17,7 @@ def test_model_failure_keeps_user_message_and_no_assistant_reply(
     )
     conversation = service.create_conversation(conversation_id="fail-model")
 
-    with pytest.raises(RuntimeError, match="boom"):
+    with pytest.raises(ModelProviderError, match="boom"):
         service.send_message(conversation.conversation_id, "Hello Sandy")
 
     history = service.get_history(conversation.conversation_id)

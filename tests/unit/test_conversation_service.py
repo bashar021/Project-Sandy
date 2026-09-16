@@ -10,7 +10,8 @@ from src.sandy.providers.models import MockModel, ModelMessage
 def test_mock_model_is_deterministic():
     model = MockModel()
     response = model.generate([ModelMessage(role="user", content="Hello Sandy")])
-    assert response == "Mock response: Hello Sandy"
+    assert response.content == "Mock response: Hello Sandy"
+    assert response.provider == "mock"
 
 
 def test_send_message_updates_conversation_timestamp(

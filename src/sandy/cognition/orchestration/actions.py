@@ -1,4 +1,4 @@
-"""Controlled Agency candidates — never executable by themselves (Stage 2H)."""
+"""Controlled Agency candidates — never executable by themselves (Stage 2H/8)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ class ActionCandidate:
     request_id: str | None = None
     conversation_id: str | None = None
     reason: str = ""
+    purpose: str = ""
+    expected_outcome: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.capability_id, str) or not self.capability_id.strip():
@@ -35,3 +37,5 @@ class ActionCandidate:
         object.__setattr__(self, "description", self.description.strip())
         object.__setattr__(self, "parameters", dict(self.parameters or {}))
         object.__setattr__(self, "reason", str(self.reason or ""))
+        object.__setattr__(self, "purpose", str(self.purpose or ""))
+        object.__setattr__(self, "expected_outcome", str(self.expected_outcome or ""))

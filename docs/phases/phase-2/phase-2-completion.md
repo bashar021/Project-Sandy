@@ -4,8 +4,9 @@
 
 Phase 2 — Intelligence & Context includes Stages 2A–2I, Stage 3 Context
 Assembly, Stage 4 Memory & Knowledge Grounding, Stage 5 Reasoning + Model
-Integration, and **Stages 6–7 Intelligent Conversation + Learning Integration**
-(live-provider limitations from Stage 1 still apply).
+Integration, Stages 6–7 Intelligent Conversation + Learning Integration, and
+**Stage 8 Controlled Agency Intelligence** (live-provider limitations from
+Stage 1 still apply).
 
 ## Stages delivered
 
@@ -24,8 +25,9 @@ Integration, and **Stages 6–7 Intelligent Conversation + Learning Integration*
 | 4     | Memory & Knowledge Grounding             |
 | 5     | Reasoning + Model Integration (hardened) |
 | 6–7   | Intelligent Conversation + Learning      |
+| 8     | Controlled Agency Intelligence           |
 
-See `stage-6-7-intelligent-conversation-learning.md`.
+See `stage-8-controlled-agency.md`.
 
 ## Final architecture
 
@@ -38,18 +40,23 @@ User → ConversationService
               → ModelContext → ModelInterface
          → Assistant persistence
          → LearningService (experience/signals/candidates)
-         → Controlled Agency (explicit propose/execute only)
+         → Action Intelligence → ActionCandidate
+         → Validation / Security / Approval
+         → Existing Agency (explicit propose/execute only)
+         → Outcome → Learning
 ```
 
 Authorities remain separate: Conversation, Context, Memory, Knowledge,
 Reasoning, Learning, Personality, Security, Agency, Model, Persistence.
 
-## Intentionally deferred (Phase 3+ / Stage 8+)
+## Intentionally deferred (Stage 9 / Phase 3+)
 
+- Stage 9 evaluation, security hardening & Phase 2 closure polish
 - Advanced episodic/semantic/procedural memory intelligence
 - Knowledge graphs, RAG, embeddings, vector search
 - Autonomous agents / self-training / model routing
 - Automatic trusted knowledge from model output
+- Natural-language auto-execution without explicit propose
 
 ## Live provider note
 

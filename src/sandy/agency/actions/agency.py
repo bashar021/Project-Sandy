@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Protocol
@@ -56,6 +57,7 @@ ACTION_STATUSES = frozenset(
         "executing",
         "succeeded",
         "failed",
+        "unknown",
     }
 )
 
@@ -65,11 +67,12 @@ LEGAL_TRANSITIONS: dict[str, frozenset[str]] = {
     "proposed": frozenset({"awaiting_approval", "approved", "denied", "cancelled"}),
     "awaiting_approval": frozenset({"approved", "denied", "cancelled"}),
     "approved": frozenset({"executing", "cancelled"}),
-    "executing": frozenset({"succeeded", "failed"}),
+    "executing": frozenset({"succeeded", "failed", "unknown"}),
     "denied": frozenset(),
     "cancelled": frozenset(),
     "succeeded": frozenset(),
     "failed": frozenset({"approved"}),  # explicit retry returns to approved then execute
+    "unknown": frozenset(),  # terminal — do not blind-retry unknown external outcomes
 }
 
 EVENT_TYPES = frozenset(
@@ -81,6 +84,7 @@ EVENT_TYPES = frozenset(
         "execution_started",
         "execution_succeeded",
         "execution_failed",
+        "execution_unknown",
         "action_cancelled",
         "preview_completed",
         "permission_checked",
@@ -92,6 +96,7 @@ SAFE_PARAMETER_TYPES = (type(None), bool, int, float, str, list, dict)
 MAX_ATTEMPTS_HARD_CAP = 5
 TEST_ECHO_CAPABILITY_ID = "test.echo"
 TEST_FAIL_CAPABILITY_ID = "test.fail"
+TEST_TIMEOUT_CAPABILITY_ID = "test.timeout"
 
 
 class AgencyError(ValueError):
@@ -340,6 +345,17 @@ class FailExecutor:
     def execute(self, action: ActionRequest) -> Any:
         message = action.parameters.get("message", "forced failure")
         raise RuntimeError(str(message))
+
+
+class TimeoutExecutor:
+    """Simulates timeout after a request may have reached an external system."""
+
+    name = "timeout"
+
+    def execute(self, action: ActionRequest) -> Any:
+        raise TimeoutError(
+            action.parameters.get("message", "external outcome unknown after timeout")
+        )
 
 
 class CapabilityStore:
@@ -1447,12 +1463,14 @@ class AgencyService:
         self._executors: dict[str, ActionExecutor] = {
             TEST_ECHO_CAPABILITY_ID: EchoExecutor(),
             TEST_FAIL_CAPABILITY_ID: FailExecutor(),
+            TEST_TIMEOUT_CAPABILITY_ID: TimeoutExecutor(),
         }
         self._register_defaults = register_default_test_capabilities
         self.security_service = security_service
         # When True, create_action may establish system/sandy authority.
         # Kernel/local fixtures set True; untrusted callers should leave False.
         self.allow_privileged_authority = allow_privileged_authority
+        self._execution_lock = threading.RLock()
         self._wrap_capability_registration()
 
     def _wrap_capability_registration(self) -> None:
@@ -1472,7 +1490,11 @@ class AgencyService:
         self.security_service.bootstrap_grant_capability_execute(
             SYSTEM_PRINCIPAL_ID, capability_id
         )
-        if capability_id in {TEST_ECHO_CAPABILITY_ID, TEST_FAIL_CAPABILITY_ID}:
+        if capability_id in {
+            TEST_ECHO_CAPABILITY_ID,
+            TEST_FAIL_CAPABILITY_ID,
+            TEST_TIMEOUT_CAPABILITY_ID,
+        }:
             self.security_service.bootstrap_grant_capability_execute(
                 USER_PRINCIPAL_ID, capability_id
             )
@@ -1514,6 +1536,23 @@ class AgencyService:
                 source="system",
                 supported_operations=["fail"],
                 limitations=["test-only", "always fails"],
+                version="1.0",
+                provider="sandy",
+                health_status="available",
+            )
+        if self.capabilities.get_capability(TEST_TIMEOUT_CAPABILITY_ID) is None:
+            self.capabilities.create_capability(
+                TEST_TIMEOUT_CAPABILITY_ID,
+                "Timeout Test",
+                description="Simulates unknown external outcome after timeout",
+                category="test",
+                risk_level="low",
+                enabled=True,
+                requires_approval=False,
+                source="system",
+                input_schema={"message": "string"},
+                supported_operations=["timeout"],
+                limitations=["test-only", "unknown outcome"],
                 version="1.0",
                 provider="sandy",
                 health_status="available",
@@ -1724,7 +1763,7 @@ class AgencyService:
                 risk_level=None,
                 approval_satisfied=False,
             )
-        if action.status in {"denied", "cancelled", "succeeded"}:
+        if action.status in {"denied", "cancelled", "succeeded", "unknown"}:
             return PermissionResult(
                 allowed=False,
                 reason=f"Action status prevents execution: {action.status}",
@@ -2003,7 +2042,14 @@ class AgencyService:
 
     def cancel_action(self, action_id: str, *, reason: str = "") -> ActionRequest:
         action = self._require_action(action_id)
-        if action.status in {"executing", "succeeded", "failed", "denied", "cancelled"}:
+        if action.status in {
+            "executing",
+            "succeeded",
+            "failed",
+            "unknown",
+            "denied",
+            "cancelled",
+        }:
             # Phase 1: executing → cancelled is not guaranteed / not supported.
             raise AgencyError(f"Cannot cancel from status: {action.status}")
         updated = self.store.update_action_status(action_id, "cancelled")
@@ -2059,6 +2105,10 @@ class AgencyService:
         return outcome
 
     def execute_action(self, action_id: str) -> ActionOutcome:
+        with self._execution_lock:
+            return self._execute_action_unlocked(action_id)
+
+    def _execute_action_unlocked(self, action_id: str) -> ActionOutcome:
         action = self._require_action(action_id)
         # Idempotency: return existing successful executed outcome.
         if action.status == "succeeded":
@@ -2083,6 +2133,14 @@ class AgencyService:
             raise AgencyError("Cancelled actions cannot execute")
 
         # Failed actions may retry only with remaining attempts — still security-gated.
+        # Unknown outcomes must NOT auto-retry (external side effects may have occurred).
+        if action.status == "unknown":
+            existing = self.store.get_latest_outcome(action_id)
+            if existing is not None and existing.status == "unknown":
+                return existing
+            raise AgencyError(
+                "Action outcome is unknown; blind retry is not allowed"
+            )
         if action.status == "failed":
             if action.attempt_count >= action.max_attempts:
                 raise AgencyError("Maximum attempts exhausted")
@@ -2182,6 +2240,34 @@ class AgencyService:
                 {"outcome_id": outcome.outcome_id},
             )
             return outcome
+        except TimeoutError as exc:
+            # Request may have reached an external system — do not classify as failed.
+            completed = _now()
+            outcome = self.store.create_outcome(
+                action_id,
+                status="unknown",
+                success=False,
+                result=None,
+                error_type="TimeoutError",
+                error_message=str(exc)[:500],
+                started_at=started,
+                completed_at=completed,
+                executor=getattr(executor, "name", action.capability_id),
+                attempt_number=action.attempt_count,
+                dry_run=False,
+                executed=True,
+                would_execute=True,
+            )
+            self.store.update_action_status(action_id, "unknown")
+            self.store.add_event(
+                action_id,
+                "execution_unknown",
+                {
+                    "outcome_id": outcome.outcome_id,
+                    "error_type": "TimeoutError",
+                },
+            )
+            return outcome
         except Exception as exc:  # noqa: BLE001 - capture structured failure
             completed = _now()
             outcome = self.store.create_outcome(
@@ -2209,7 +2295,6 @@ class AgencyService:
                 },
             )
             return outcome
-
     def get_outcome(self, action_id: str) -> ActionOutcome | None:
         return self.store.get_latest_outcome(action_id)
 
@@ -2308,6 +2393,8 @@ class AgencyService:
             return "succeeded"
         if action.status == "failed" and outcome and outcome.executed:
             return "failed"
+        if action.status == "unknown" and outcome and outcome.executed:
+            return "unknown"
         if action.status == "executing":
             return "attempted"
         if outcome is not None and outcome.executed:

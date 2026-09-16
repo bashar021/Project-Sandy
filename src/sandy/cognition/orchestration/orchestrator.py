@@ -34,6 +34,12 @@ from src.sandy.providers.models import (
 from src.sandy.providers.models.sanitization import sanitize_error_message
 
 from .actions import ActionCandidate
+from .action_intelligence import (
+    ActionIntelligenceError,
+    ActionIntelligenceResult,
+    ActionIntelligenceService,
+    ActionValidationResult,
+)
 from .model_context import ModelContextLimits, build_model_messages
 from .requests import IntelligenceRequest, IntelligenceValidationError
 from .results import IntelligenceResult, _safe_orchestration_metadata
@@ -59,6 +65,7 @@ class IntelligenceOrchestrator:
         learning: LearningService | None = None,
         agency: AgencyService | None = None,
         model_context_limits: ModelContextLimits | None = None,
+        action_intelligence: ActionIntelligenceService | None = None,
     ) -> None:
         if model is None:
             raise TypeError("model is required (inject ModelInterface)")
@@ -69,6 +76,12 @@ class IntelligenceOrchestrator:
         self._learning = learning
         self._agency = agency
         self._model_context_limits = model_context_limits or ModelContextLimits()
+        if action_intelligence is not None:
+            self._action_intelligence = action_intelligence
+        elif agency is not None:
+            self._action_intelligence = ActionIntelligenceService(agency)
+        else:
+            self._action_intelligence = None
 
     @property
     def model(self) -> ModelInterface:
@@ -93,6 +106,10 @@ class IntelligenceOrchestrator:
     @property
     def agency_service(self) -> AgencyService | None:
         return self._agency
+
+    @property
+    def action_intelligence(self) -> ActionIntelligenceService | None:
+        return self._action_intelligence
 
     @property
     def model_context_limits(self) -> ModelContextLimits:
@@ -380,7 +397,7 @@ class IntelligenceOrchestrator:
         )
 
     # ------------------------------------------------------------------
-    # Stage 2H — Controlled Agency (never auto-executed from process())
+    # Stage 2H / 8 — Controlled Agency (never auto-executed from process())
     # ------------------------------------------------------------------
 
     def propose_controlled_action(
@@ -390,7 +407,7 @@ class IntelligenceOrchestrator:
         requested_by: str,
     ) -> ActionRequest:
         """
-        Create an Agency intent + action from a candidate.
+        Validate and propose via Action Intelligence → Agency.
 
         Does NOT execute. ``requested_by`` must come from trusted context —
         never from model output.
@@ -402,29 +419,48 @@ class IntelligenceOrchestrator:
         if not isinstance(requested_by, str) or not requested_by.strip():
             raise ValueError("requested_by must be a non-empty trusted principal id")
 
-        intent = self._agency.create_intent(
-            candidate.description,
-            candidate.action_type,
-            candidate.capability_id,
-            reason=candidate.reason
-            or (
-                f"intelligence:{candidate.request_id}"
-                if candidate.request_id
-                else "intelligence"
-            ),
-            parameters=dict(candidate.parameters),
-            source="explicit",
+        intelligence = self._action_intelligence or ActionIntelligenceService(
+            self._agency
         )
-        return self._agency.create_action(
-            intent.intent_id,
-            requested_by=requested_by.strip(),
-            parameters=dict(candidate.parameters),
-            idempotency_key=(
-                f"intel-{candidate.request_id}-{candidate.capability_id}"
-                if candidate.request_id
-                else None
-            ),
+        result = intelligence.propose(candidate, requested_by=requested_by.strip())
+        if result.status == "needs_information":
+            raise ActionIntelligenceError(
+                result.reason
+                or "Action requires additional information before proposal"
+            )
+        if result.status != "proposed" or result.action is None:
+            raise ActionIntelligenceError(
+                result.reason or "Action proposal was rejected"
+            )
+        return result.action
+
+    def assess_action_candidate(
+        self,
+        candidate: ActionCandidate,
+    ) -> ActionIntelligenceResult:
+        """Validate a candidate without proposing or executing."""
+        if self._action_intelligence is None:
+            if self._agency is None:
+                raise RuntimeError("AgencyService is required for action assessment")
+            intelligence = ActionIntelligenceService(self._agency)
+        else:
+            intelligence = self._action_intelligence
+        validation = intelligence.validate_candidate(candidate)
+        return ActionIntelligenceResult(
+            status=validation.status if validation.status in {"ready", "needs_information", "rejected"} else "rejected",
+            reason=validation.reason,
+            candidate=candidate,
+            validation=validation,
+            explanation={"validation": validation.to_dict()},
         )
+
+    def explain_controlled_action(self, action_id: str) -> dict:
+        """Explain an action using Stage 8 action intelligence."""
+        if self._action_intelligence is None:
+            if self._agency is None:
+                raise RuntimeError("AgencyService is required to explain actions")
+            return ActionIntelligenceService(self._agency).explain_action(action_id)
+        return self._action_intelligence.explain_action(action_id)
 
     def execute_controlled_action(self, action_id: str) -> ActionOutcome:
         """
@@ -442,14 +478,16 @@ class IntelligenceOrchestrator:
         if self._learning is not None:
             try:
                 action = self._agency.store.get_action(action_id.strip())
+                # Never record a success experience for proposals that did not execute.
                 self._learning.record_action_outcome_experience(
                     action_id=action_id.strip(),
                     capability_id=action.capability_id if action else None,
-                    success=bool(outcome.success),
+                    success=bool(outcome.success) and bool(getattr(outcome, "executed", False)),
                     outcome={
                         "outcome_id": getattr(outcome, "outcome_id", None),
                         "executed": bool(getattr(outcome, "executed", False)),
                         "success": bool(outcome.success),
+                        "status": getattr(outcome, "status", None),
                     },
                 )
             except Exception:  # noqa: BLE001 — learning must not reverse action outcome

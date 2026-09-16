@@ -1,6 +1,12 @@
 """Cognition orchestration — Phase 2 Intelligence Orchestrator boundary."""
 
 from .actions import ActionCandidate
+from .action_intelligence import (
+    ActionIntelligenceError,
+    ActionIntelligenceResult,
+    ActionIntelligenceService,
+    ActionValidationResult,
+)
 from .model_context import ModelContextLimits, build_model_messages
 from .orchestrator import IntelligenceOrchestrator
 from .requests import (
@@ -12,6 +18,10 @@ from .results import IntelligenceResult, IntelligenceStatus
 
 __all__ = [
     "ActionCandidate",
+    "ActionIntelligenceError",
+    "ActionIntelligenceResult",
+    "ActionIntelligenceService",
+    "ActionValidationResult",
     "IntelligenceOrchestrator",
     "IntelligenceRequest",
     "IntelligenceResult",

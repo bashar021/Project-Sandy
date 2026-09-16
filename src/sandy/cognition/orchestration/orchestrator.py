@@ -40,6 +40,7 @@ from .actions import ActionCandidate
 
 if TYPE_CHECKING:
     from src.sandy.agency.actions.agency import AgencyService, ActionOutcome, ActionRequest
+    from src.sandy.cognition.context.assembly import ContextAssembler
     from src.sandy.cognition.context.context import ContextService, ContextSnapshot
     from src.sandy.cognition.learning.learning import LearningService
     from src.sandy.cognition.reasoning.reasoning import ReasoningEngine, ReasoningResult
@@ -53,6 +54,7 @@ class IntelligenceOrchestrator:
         model: ModelInterface,
         *,
         context: ContextService | None = None,
+        context_assembler: ContextAssembler | None = None,
         reasoning: ReasoningEngine | None = None,
         learning: LearningService | None = None,
         agency: AgencyService | None = None,
@@ -61,6 +63,7 @@ class IntelligenceOrchestrator:
             raise TypeError("model is required (inject ModelInterface)")
         self._model = model
         self._context = context
+        self._assembler = context_assembler
         self._reasoning = reasoning
         self._learning = learning
         self._agency = agency
@@ -72,6 +75,10 @@ class IntelligenceOrchestrator:
     @property
     def context_service(self) -> ContextService | None:
         return self._context
+
+    @property
+    def context_assembler(self) -> ContextAssembler | None:
+        return self._assembler
 
     @property
     def reasoning_engine(self) -> ReasoningEngine | None:
@@ -106,13 +113,18 @@ class IntelligenceOrchestrator:
         assert request.request_id is not None
         stage, pipeline = self._pipeline_labels()
 
-        # --- Stage 2D: Context handoff ---
+        # --- Stage 3 / 2D: Context assembly ---
         context_snapshot: ContextSnapshot | None = None
-        if self._context is not None:
+        if self._assembler is not None or self._context is not None:
             try:
-                context_snapshot = self._context.build_context_snapshot(
-                    conversation_id=request.conversation_id,
-                )
+                if self._assembler is not None:
+                    context_snapshot = self._assembler.assemble(request)
+                else:
+                    assert self._context is not None
+                    context_snapshot = self._context.build_context_snapshot(
+                        conversation_id=request.conversation_id,
+                        memory_query=request.input_text,
+                    )
             except Exception as exc:  # noqa: BLE001 — normalize at boundary
                 return IntelligenceResult.failure(
                     request_id=request.request_id,
@@ -228,6 +240,8 @@ class IntelligenceOrchestrator:
         )
 
     def _pipeline_labels(self) -> tuple[str, str]:
+        if self._assembler is not None:
+            return "3", "intelligence"
         if self._context is not None and self._reasoning is not None:
             return "2f", "intelligence"
         if self._reasoning is not None:

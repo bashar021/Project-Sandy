@@ -40,6 +40,24 @@ class CurrentSituation:
 
 
 @dataclass(frozen=True)
+class CurrentInteraction:
+    """Explicit current user interaction for one intelligence request."""
+
+    input_text: str
+    request_id: str
+    conversation_id: str
+
+
+@dataclass(frozen=True)
+class ContextItem:
+    """Normalized context fragment with explicit provenance."""
+
+    source: str
+    identifier: str | None
+    content: str
+
+
+@dataclass(frozen=True)
 class ContextSnapshot:
     """Structured, inspectable context for future reasoning layers."""
 
@@ -99,6 +117,11 @@ class ContextSnapshot:
     # Memory relevance slice (additive; Phase 1 closure).
     relevant_memories: list[Any] = field(default_factory=list)
     memory_query: str | None = None
+    # Stage 3 — intelligence assembly fields (additive).
+    request_id: str | None = None
+    current_interaction: CurrentInteraction | None = None
+    relevant_knowledge: list[Any] = field(default_factory=list)
+    assembly_sources: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -214,6 +237,14 @@ class ContextSnapshot:
             "recovery_status": self.recovery_status,
             "relevant_memories": model_dicts(self.relevant_memories),
             "memory_query": self.memory_query,
+            "request_id": self.request_id,
+            "current_interaction": (
+                asdict(self.current_interaction)
+                if self.current_interaction is not None
+                else None
+            ),
+            "relevant_knowledge": model_dicts(self.relevant_knowledge),
+            "assembly_sources": list(self.assembly_sources),
         }
 
 

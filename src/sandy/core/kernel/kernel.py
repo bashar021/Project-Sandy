@@ -8,6 +8,8 @@ from src.sandy.core.configuration.config import SandyConfig, get_config
 from src.sandy.cognition.context.context import ContextService
 from src.sandy.cognition.context.conversation import ConversationStore
 from src.sandy.cognition.context.conversation_service import ConversationService
+from src.sandy.cognition.context.assembly import ContextAssembler, ContextAssemblyLimits
+from src.sandy.cognition.context.world import WorldStore
 from src.sandy.self.goals.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.core.identity.identity import SandyIdentity, load_or_create_identity
 from src.sandy.interfaces.cli.interaction import InteractionService, InterfaceService
@@ -24,7 +26,6 @@ from src.sandy.cognition.reasoning.reasoning import ReasoningEngine, ReasoningSt
 from src.sandy.cognition.orchestration import IntelligenceOrchestrator
 from src.sandy.security.authorization.security import SecurityService
 from src.sandy.infrastructure.persistence.state import SandyState
-from src.sandy.cognition.context.world import WorldStore
 
 
 class SandyKernel:
@@ -306,10 +307,24 @@ def create_kernel(
     )
     context.initialize()
 
-    # Stage 2D–2H: shared model + context + reasoning + learning + agency.
+    # Stage 3: ContextAssembler selects/bounds ContextService output for intelligence.
+    context_assembler = ContextAssembler(
+        context,
+        knowledge_store=knowledge,
+        limits=ContextAssemblyLimits(
+            max_recent_conversation=config.conversation_context_window,
+            max_goals=config.max_context_plans,
+            max_plans=config.max_context_plans,
+            max_memories=5,
+            max_knowledge_items=5,
+        ),
+    )
+
+    # Stage 2D–2H + Stage 3: shared dependencies injected into orchestrator.
     intelligence = IntelligenceOrchestrator(
         model=model,
         context=context,
+        context_assembler=context_assembler,
         reasoning=reasoning,
         learning=learning,
         agency=agency,

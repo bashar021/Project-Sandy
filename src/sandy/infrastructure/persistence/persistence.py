@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .config import SandyConfig
-from .state import SandyState
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.infrastructure.persistence.state import SandyState
 
 
 REQUIRED_SCHEMA_VERSION = 2

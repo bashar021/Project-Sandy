@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from .state import SandyState
+from src.sandy.infrastructure.persistence.state import SandyState
 
 @dataclass
 class Knowledge:

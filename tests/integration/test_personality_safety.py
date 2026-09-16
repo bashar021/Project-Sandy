@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
-from src.sandy.personality import PersonalityService
-from src.sandy.reasoning import ReasoningEngine, ReasoningRequest
+from src.sandy.cognition.context import ContextService
+from src.sandy.self.personality import PersonalityService
+from src.sandy.cognition.reasoning import ReasoningEngine, ReasoningRequest
 
 
 def test_no_emotional_or_psychological_inference(

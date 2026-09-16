@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from src.sandy.conversation_service import ConversationService
-from src.sandy.model import MockModel
-from src.sandy.personality import PersonalityService
+from src.sandy.cognition.context import ConversationService
+from src.sandy.providers.models import MockModel
+from src.sandy.self.personality import PersonalityService
 
 
 def test_conversation_passes_interaction_context(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.goals import GoalsError, GoalsService, Motivation, Value
+from src.sandy.self.goals import GoalsError, GoalsService, Motivation, Value
 
 
 def test_value_create_update_bounds_and_serialize(goals_service: GoalsService):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.sandy.goals import GoalsService
+from src.sandy.self.goals import GoalsService
 
 
 def test_no_invented_motivation_explanation(goals_service: GoalsService):

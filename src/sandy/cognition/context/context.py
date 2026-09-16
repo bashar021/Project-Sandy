@@ -4,10 +4,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from .conversation import Conversation, ConversationMessage
-from .conversation_service import ConversationService
-from .identity import SandyIdentity
-from .world import (
+from src.sandy.cognition.context.conversation import Conversation, ConversationMessage
+from src.sandy.cognition.context.conversation_service import ConversationService
+from src.sandy.core.identity.identity import SandyIdentity
+from src.sandy.cognition.context.world import (
     WorldEntity,
     WorldModelError,
     WorldRelationship,
@@ -15,14 +15,14 @@ from .world import (
 )
 
 if TYPE_CHECKING:
-    from .agency import AgencyService
-    from .agents import AgentService
-    from .goals import Goal, GoalsService, Motivation, Value
-    from .interface import InterfaceService
-    from .learning import LearningService
-    from .perception import PerceptionService
-    from .personality import PersonalityService
-    from .planning import PlanningService
+    from src.sandy.agency.actions.agency import AgencyService
+    from src.sandy.agency.agents.agents import AgentService
+    from src.sandy.self.goals.goals import Goal, GoalsService, Motivation, Value
+    from src.sandy.interfaces.cli.interaction import InterfaceService
+    from src.sandy.cognition.learning.learning import LearningService
+    from src.sandy.perception.text.perception import PerceptionService
+    from src.sandy.self.personality.personality import PersonalityService
+    from src.sandy.cognition.planning.planning import PlanningService
 
 
 @dataclass(frozen=True)

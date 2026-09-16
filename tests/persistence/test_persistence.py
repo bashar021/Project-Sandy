@@ -9,17 +9,17 @@ from pathlib import Path
 
 import pytest
 
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
-from src.sandy.persistence import (
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
+from src.sandy.infrastructure.persistence import (
     LOCAL_NODE_ID,
     PersistenceError,
     PersistenceService,
     REQUIRED_SCHEMA_VERSION,
 )
-from src.sandy.security import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
-from src.sandy.state import SandyState
+from src.sandy.security.authorization import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
+from src.sandy.infrastructure.persistence import SandyState
 
 
 @pytest.fixture
@@ -162,11 +162,11 @@ def test_full_restart_continuity(data_dir: Path) -> None:
     script1 = f"""
 from pathlib import Path
 from datetime import datetime, timezone
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
-from src.sandy.agency import TEST_ECHO_CAPABILITY_ID
-from src.sandy.knowledge import Knowledge
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
+from src.sandy.agency.actions import TEST_ECHO_CAPABILITY_ID
+from src.sandy.cognition.knowledge import Knowledge
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
@@ -212,7 +212,7 @@ print("PROCESS_ONE_OK")
 """
     r1 = subprocess.run(
         [sys.executable, "-c", script1],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,
         check=False,
@@ -224,9 +224,9 @@ print("PROCESS_ONE_OK")
 
     script2 = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
@@ -249,7 +249,7 @@ print("RESTART_TEST_PASS")
 """
     r2 = subprocess.run(
         [sys.executable, "-c", script2],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,
         check=False,

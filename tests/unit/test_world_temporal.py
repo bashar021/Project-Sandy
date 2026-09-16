@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import time
 
-from src.sandy.context import ContextService
-from src.sandy.world import WorldStore
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.context import WorldStore
 
 
 def test_timestamps_exist_and_update_changes_updated_at(world_store: WorldStore):

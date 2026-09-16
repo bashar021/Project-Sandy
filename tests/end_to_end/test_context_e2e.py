@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
-from src.sandy.world import WorldStore
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.context import WorldStore
 
 
 def test_end_to_end_world_model_and_snapshot(

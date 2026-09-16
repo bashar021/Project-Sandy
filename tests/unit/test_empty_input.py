@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.conversation import ConversationError
-from src.sandy.conversation_service import ConversationService
+from src.sandy.cognition.context import ConversationError
+from src.sandy.cognition.context import ConversationService
 
 
 def test_empty_messages_rejected(conversation_service: ConversationService):

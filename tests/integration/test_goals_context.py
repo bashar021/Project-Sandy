@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
-from src.sandy.conversation_service import ConversationService
-from src.sandy.goals import GoalsService
-from src.sandy.world import WorldStore
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.context import ConversationService
+from src.sandy.self.goals import GoalsService
+from src.sandy.cognition.context import WorldStore
 
 
 def test_context_includes_structured_goals_values_motivations(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.goals import GoalNotFoundError, GoalsError, GoalsService, ValueNotFoundError
+from src.sandy.self.goals import GoalNotFoundError, GoalsError, GoalsService, ValueNotFoundError
 
 
 def test_goal_value_motivation_and_goal_links(goals_service: GoalsService):

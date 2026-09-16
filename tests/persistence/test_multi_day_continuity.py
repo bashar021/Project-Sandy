@@ -9,16 +9,16 @@ import sys
 from pathlib import Path
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 DAY_1 = r'''
 import json
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.knowledge import create_knowledge
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.cognition.knowledge import create_knowledge
+from src.sandy.providers.models import MockModel
 
 data_dir = Path({data_dir!r})
 marker = Path({marker!r})
@@ -125,9 +125,9 @@ print("DAY1_OK")
 DAY_2 = r'''
 import json
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 data_dir = Path({data_dir!r})
 marker = Path({marker!r})
@@ -200,9 +200,9 @@ print("DAY2_OK")
 DAY_3 = r'''
 import json
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 data_dir = Path({data_dir!r})
 marker = Path({marker!r})

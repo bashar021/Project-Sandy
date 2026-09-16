@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.agency import AgencyError, AgencyService
+from src.sandy.agency.actions import AgencyError, AgencyService
 
 
 def test_high_risk_requires_approval(agency_service: AgencyService):

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
-from src.sandy.goals import GoalsService
-from src.sandy.reasoning import ReasoningEngine, ReasoningRequest
+from src.sandy.cognition.context import ContextService
+from src.sandy.self.goals import GoalsService
+from src.sandy.cognition.reasoning import ReasoningEngine, ReasoningRequest
 
 
 def test_reasoning_consumes_goal_priority_and_values(

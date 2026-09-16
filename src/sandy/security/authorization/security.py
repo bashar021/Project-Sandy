@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from .state import SandyState
+from src.sandy.infrastructure.persistence.state import SandyState
 
 
 TRUST_LEVELS = frozenset({"untrusted", "external", "standard", "trusted", "system"})

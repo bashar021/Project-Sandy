@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.personality import DEFAULT_PREFERENCES, PersonalityError, PersonalityService
+from src.sandy.self.personality import DEFAULT_PREFERENCES, PersonalityError, PersonalityService
 
 
 def test_default_preferences(personality_service: PersonalityService):

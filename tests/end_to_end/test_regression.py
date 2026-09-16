@@ -4,13 +4,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from src.sandy.identity import load_or_create_identity
-from src.sandy.knowledge import KnowledgeStore, create_knowledge
-from src.sandy.memory import MemoryStore
-from src.sandy.state import SandyState
+from src.sandy.core.identity import load_or_create_identity
+from src.sandy.cognition.knowledge import KnowledgeStore, create_knowledge
+from src.sandy.cognition.memory import MemoryStore
+from src.sandy.infrastructure.persistence import SandyState
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_identity_memory_knowledge_conversation_and_context_coexist(kernel):
@@ -65,7 +65,7 @@ def test_identity_memory_knowledge_conversation_and_context_coexist(kernel):
     }
     assert kernel.context is not None
 
-    from src.sandy.reasoning import ReasoningRequest
+    from src.sandy.cognition.reasoning import ReasoningRequest
 
     reasoning_result = kernel.reasoning.reason(
         ReasoningRequest(
@@ -156,8 +156,8 @@ def test_kernel_module_launch_still_works(tmp_path: Path):
 
     code = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 kernel = create_kernel(config=config)

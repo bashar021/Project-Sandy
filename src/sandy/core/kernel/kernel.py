@@ -2,27 +2,27 @@ from __future__ import annotations
 
 import atexit
 
-from .agency import AgencyService
-from .agents import AgentService
-from .config import SandyConfig, get_config
-from .context import ContextService
-from .conversation import ConversationStore
-from .conversation_service import ConversationService
-from .goals import GoalStore, GoalsService, MotivationStore, ValueStore
-from .identity import SandyIdentity, load_or_create_identity
-from .interface import InteractionService, InterfaceService
-from .knowledge import KnowledgeStore
-from .learning import LearningService
-from .memory import MemoryStore
-from .model import MockModel, ModelInterface
-from .perception import PerceptionService
-from .persistence import PersistenceService, RecoveryStatus
-from .personality import PersonalityService
-from .planning import DecisionStore, PlanStore, PlanningService, PredictionStore
-from .reasoning import ReasoningEngine, ReasoningStore
-from .security import SecurityService
-from .state import SandyState
-from .world import WorldStore
+from src.sandy.agency.actions.agency import AgencyService
+from src.sandy.agency.agents.agents import AgentService
+from src.sandy.core.configuration.config import SandyConfig, get_config
+from src.sandy.cognition.context.context import ContextService
+from src.sandy.cognition.context.conversation import ConversationStore
+from src.sandy.cognition.context.conversation_service import ConversationService
+from src.sandy.self.goals.goals import GoalStore, GoalsService, MotivationStore, ValueStore
+from src.sandy.core.identity.identity import SandyIdentity, load_or_create_identity
+from src.sandy.interfaces.cli.interaction import InteractionService, InterfaceService
+from src.sandy.cognition.knowledge.knowledge import KnowledgeStore
+from src.sandy.cognition.learning.learning import LearningService
+from src.sandy.cognition.memory.memory import MemoryStore
+from src.sandy.providers.models.model import MockModel, ModelInterface
+from src.sandy.perception.text.perception import PerceptionService
+from src.sandy.infrastructure.persistence.persistence import PersistenceService, RecoveryStatus
+from src.sandy.self.personality.personality import PersonalityService
+from src.sandy.cognition.planning.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
+from src.sandy.cognition.reasoning.reasoning import ReasoningEngine, ReasoningStore
+from src.sandy.security.authorization.security import SecurityService
+from src.sandy.infrastructure.persistence.state import SandyState
+from src.sandy.cognition.context.world import WorldStore
 
 
 class SandyKernel:

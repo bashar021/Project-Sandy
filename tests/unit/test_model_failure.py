@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.conversation import ConversationStore
-from src.sandy.conversation_service import ConversationService
-from src.sandy.model import FailingModel
+from src.sandy.cognition.context import ConversationStore
+from src.sandy.cognition.context import ConversationService
+from src.sandy.providers.models import FailingModel
 
 
 def test_model_failure_keeps_user_message_and_no_assistant_reply(

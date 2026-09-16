@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
-from src.sandy.reasoning import ReasoningEngine, ReasoningRequest
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.reasoning import ReasoningEngine, ReasoningRequest
 
 
 def test_compare_two_and_multiple_items(

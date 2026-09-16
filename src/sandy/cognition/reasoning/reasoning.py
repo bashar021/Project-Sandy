@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from .context import ContextSnapshot, CurrentSituation
-from .state import SandyState
+from src.sandy.cognition.context import ContextSnapshot, CurrentSituation
+from src.sandy.infrastructure.persistence.state import SandyState
 
 
 REASONING_MODES = frozenset(

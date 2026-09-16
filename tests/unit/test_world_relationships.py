@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.world import EntityNotFoundError, WorldModelError, WorldStore
+from src.sandy.cognition.context import EntityNotFoundError, WorldModelError, WorldStore
 
 
 def test_create_retrieve_and_list_relationship(world_store: WorldStore):

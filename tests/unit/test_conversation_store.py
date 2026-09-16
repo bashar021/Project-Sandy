@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.conversation import ConversationError, ConversationNotFoundError
+from src.sandy.cognition.context import ConversationError, ConversationNotFoundError
 
 
 def test_create_conversation_has_stable_id_and_timestamps(conversation_store):

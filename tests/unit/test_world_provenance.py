@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.context import ContextService
-from src.sandy.world import WorldModelError, WorldStore
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.context import WorldModelError, WorldStore
 
 
 def test_provenance_preserved(world_store: WorldStore):

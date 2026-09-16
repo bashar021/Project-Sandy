@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.personality import PersonalityError, PersonalityService
+from src.sandy.self.personality import PersonalityError, PersonalityService
 
 
 def test_default_relationship(personality_service: PersonalityService):

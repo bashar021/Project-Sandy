@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.planning import PlanningError, PlanningService
+from src.sandy.cognition.planning import PlanningError, PlanningService
 
 
 def test_prediction_create_resolve_and_explain(planning_service: PlanningService):

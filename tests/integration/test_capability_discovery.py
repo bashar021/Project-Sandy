@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.agency import AgencyService, TEST_ECHO_CAPABILITY_ID
+from src.sandy.agency.actions import AgencyService, TEST_ECHO_CAPABILITY_ID
 
 
 def test_capability_discovery_and_inspection(agency_service: AgencyService):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.sandy.conversation_service import ConversationService
+from src.sandy.cognition.context import ConversationService
 
 
 def test_end_to_end_conversation_with_mock_model(

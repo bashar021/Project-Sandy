@@ -6,15 +6,15 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from .knowledge import Knowledge, KnowledgeStore
-from .memory import (
+from src.sandy.cognition.knowledge.knowledge import Knowledge, KnowledgeStore
+from src.sandy.cognition.memory.memory import (
     MEMORY_SOURCE_LEARNING,
     MEMORY_SOURCE_USER_CORRECTION,
     MEMORY_STATUS_SUPERSEDED,
     Memory,
     MemoryStore,
 )
-from .state import SandyState
+from src.sandy.infrastructure.persistence.state import SandyState
 
 
 EXPERIENCE_TYPES = frozenset(
@@ -671,7 +671,7 @@ class LearningService:
             if self.knowledge is None:
                 raise LearningError("Knowledge store is required to apply to knowledge")
             # Non-correction knowledge apply: store as explicit knowledge note.
-            from .knowledge import create_knowledge
+            from src.sandy.cognition.knowledge.knowledge import create_knowledge
 
             item = create_knowledge(
                 knowledge_id=f"knowledge-learning-{uuid4().hex[:12]}",

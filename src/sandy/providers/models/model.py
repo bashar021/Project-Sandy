@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from .personality import InteractionContext
+    from src.sandy.self.personality.personality import InteractionContext
 
 
 @dataclass(frozen=True)

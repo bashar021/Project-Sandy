@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from src.sandy.knowledge import create_knowledge
-from src.sandy.learning import LearningError, LearningService
-from src.sandy.memory import MEMORY_SOURCE_USER_CORRECTION
+from src.sandy.cognition.knowledge import create_knowledge
+from src.sandy.cognition.learning import LearningError, LearningService
+from src.sandy.cognition.memory import MEMORY_SOURCE_USER_CORRECTION
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_correction_updates_existing_memory(learning_service: LearningService):
@@ -184,10 +184,10 @@ def test_learning_lifecycle_required(learning_service: LearningService):
 
 PROCESS_CORRECT_A = """
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.knowledge import create_knowledge
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.cognition.knowledge import create_knowledge
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({data_dir!r}))
 kernel = create_kernel(config=config, model=MockModel())
@@ -219,9 +219,9 @@ print("CORRECT_A_OK")
 
 PROCESS_CORRECT_B = """
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({data_dir!r}))
 kernel = create_kernel(config=config, model=MockModel())

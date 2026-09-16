@@ -1,5 +1,17 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+
+def _default_project_root() -> Path:
+    """Resolve repository root regardless of configuration module depth."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "src").is_dir() and (parent / "pytest.ini").exists():
+            return parent
+        if (parent / "src").is_dir() and (parent / "data").is_dir():
+            return parent
+    # src/sandy/core/configuration/config.py → parents[4] == repo root
+    return here.parents[4]
 
 
 @dataclass(frozen=True)
@@ -7,8 +19,8 @@ class SandyConfig:
     name: str = "Sandy"
     environment: str = "development"
 
-    project_root: Path = Path(__file__).resolve().parents[2]
-    data_dir: Path = project_root / "data"
+    project_root: Path = field(default_factory=_default_project_root)
+    data_dir: Path = field(default_factory=lambda: _default_project_root() / "data")
 
     # Short-term conversation context: last N messages per conversation.
     conversation_context_window: int = 20

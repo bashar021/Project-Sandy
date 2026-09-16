@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from .state import SandyState
+from src.sandy.infrastructure.persistence.state import SandyState
 
 
 class ConversationNotFoundError(LookupError):

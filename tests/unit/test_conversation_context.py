@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.sandy.conversation_service import ConversationService
+from src.sandy.cognition.context import ConversationService
 
 
 def test_short_term_context_window(conversation_service: ConversationService):

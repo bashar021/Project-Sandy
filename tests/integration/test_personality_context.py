@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
-from src.sandy.goals import GoalsService
-from src.sandy.personality import PersonalityService
-from src.sandy.planning import PlanningService
+from src.sandy.cognition.context import ContextService
+from src.sandy.self.goals import GoalsService
+from src.sandy.self.personality import PersonalityService
+from src.sandy.cognition.planning import PlanningService
 
 
 def test_context_includes_personality_slice(

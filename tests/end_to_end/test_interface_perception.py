@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.sandy.interface import (
+from src.sandy.interfaces.cli import (
     DEFAULT_TEXT_INTERFACE_ID,
     InterfaceError,
     InteractionService,
@@ -15,10 +15,10 @@ from src.sandy.interface import (
     TextInputAdapter,
     TextOutputAdapter,
 )
-from src.sandy.perception import PerceptionError, PerceptionOutput, PerceptionService
+from src.sandy.perception.text import PerceptionError, PerceptionOutput, PerceptionService
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_default_interface_and_lifecycle(interface_service: InterfaceService):
@@ -233,9 +233,9 @@ def test_restart_persistence(tmp_path: Path):
     data_dir.mkdir()
     process_one = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
@@ -248,9 +248,9 @@ print("PROCESS_ONE_OK")
 """
     process_two = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())

@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from src.sandy.agency import AgencyError, TEST_ECHO_CAPABILITY_ID
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
-from src.sandy.security import (
+from src.sandy.agency.actions import AgencyError, TEST_ECHO_CAPABILITY_ID
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
+from src.sandy.security.authorization import (
     SECURITY_EVENT_TYPES,
     USER_PRINCIPAL_ID,
     SYSTEM_PRINCIPAL_ID,
@@ -692,14 +692,14 @@ def test_two_process_security_restart(data_dir: Path) -> None:
     db = data_dir / "sandy.db"
     script = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
-from src.sandy.security import USER_PRINCIPAL_ID
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
+from src.sandy.security.authorization import USER_PRINCIPAL_ID
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
-from src.sandy.security import SYSTEM_PRINCIPAL_ID as SID
+from src.sandy.security.authorization import SYSTEM_PRINCIPAL_ID as SID
 k.security.create_principal(SID, "principal-2p", "user", "TwoP", trust_level="standard")
 k.security.set_principal_status(SID, "principal-2p", "disabled")
 k.security.authorize(USER_PRINCIPAL_ID, "read", "memory")
@@ -707,9 +707,9 @@ print("PROCESS_ONE_OK")
 """
     script2 = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
@@ -722,7 +722,7 @@ print("RESTART_TEST_PASS")
 """
     r1 = subprocess.run(
         [sys.executable, "-c", script],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,
         check=False,
@@ -730,7 +730,7 @@ print("RESTART_TEST_PASS")
     assert "PROCESS_ONE_OK" in r1.stdout, r1.stderr
     r2 = subprocess.run(
         [sys.executable, "-c", script2],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,
         check=False,

@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from src.sandy.agency import AgencyService, TEST_ECHO_CAPABILITY_ID
-from src.sandy.agents import AgentService
-from src.sandy.context import ContextService
-from src.sandy.learning import LearningError, LearningService
-from src.sandy.personality import PersonalityService
+from src.sandy.agency.actions import AgencyService, TEST_ECHO_CAPABILITY_ID
+from src.sandy.agency.agents import AgentService
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.learning import LearningError, LearningService
+from src.sandy.self.personality import PersonalityService
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_experience_and_signal_lifecycle(learning_service: LearningService):
@@ -192,9 +192,9 @@ def test_full_flow_and_restart(tmp_path: Path):
     data_dir.mkdir()
     process_one = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
@@ -236,9 +236,9 @@ print("PROCESS_ONE_OK")
 """
     process_two = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())

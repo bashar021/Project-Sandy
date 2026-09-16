@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
-from src.sandy.world import WorldStore
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.context import WorldStore
 
 
 def test_empty_situation_returns_cleanly(context_service: ContextService):

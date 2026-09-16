@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.agents import AgentError, AgentService
-from src.sandy.agency import AgencyService, TEST_ECHO_CAPABILITY_ID
+from src.sandy.agency.agents import AgentError, AgentService
+from src.sandy.agency.actions import AgencyService, TEST_ECHO_CAPABILITY_ID
 
 
 def test_agent_register_and_capability_boundary(agent_service: AgentService):

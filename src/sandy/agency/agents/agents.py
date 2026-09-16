@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from .agency import AgencyError, AgencyService
-from .state import SandyState
-from .world import PROVENANCE_SOURCES
+from src.sandy.agency.actions.agency import AgencyError, AgencyService
+from src.sandy.infrastructure.persistence.state import SandyState
+from src.sandy.cognition.context.world import PROVENANCE_SOURCES
 
 
 AGENT_STATUSES = frozenset({"active", "disabled", "archived"})
@@ -616,7 +616,7 @@ class AgentService:
         kwargs.setdefault("max_iterations", self.max_agent_iterations)
         agent = self.store.create_agent(*args, **kwargs)
         if self.security_service is not None:
-            from .security import SYSTEM_PRINCIPAL_ID
+            from src.sandy.security.authorization.security import SYSTEM_PRINCIPAL_ID
 
             self.security_service.register_agent_principal(
                 SYSTEM_PRINCIPAL_ID,
@@ -705,7 +705,7 @@ class AgentService:
                 try:
                     principal_id = f"agent:{agent.agent_id}"
                     if self.security_service is not None:
-                        from .security import SYSTEM_PRINCIPAL_ID
+                        from src.sandy.security.authorization.security import SYSTEM_PRINCIPAL_ID
 
                         # Ensure agent principal exists with allowlist grants.
                         self.security_service.register_agent_principal(

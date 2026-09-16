@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.planning import PlanStore, PlanningError, PlanningService
+from src.sandy.cognition.planning import PlanStore, PlanningError, PlanningService
 
 
 def test_plan_create_validate_serialize(planning_service: PlanningService):

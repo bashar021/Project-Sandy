@@ -7,10 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from src.sandy.memory import MemoryStore
+from src.sandy.cognition.memory import MemoryStore
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_topic_relevance_ranks_project_above_unrelated(memory_store: MemoryStore):
@@ -145,9 +145,9 @@ def test_superseded_memories_excluded_from_relevance(memory_store: MemoryStore):
 
 PROCESS_A = """
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({data_dir!r}))
 kernel = create_kernel(config=config, model=MockModel())
@@ -168,9 +168,9 @@ print("PROCESS_A_OK")
 
 PROCESS_B = """
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({data_dir!r}))
 kernel = create_kernel(config=config, model=MockModel())

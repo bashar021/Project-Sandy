@@ -6,11 +6,11 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 from uuid import uuid4
 
-from .state import SandyState
-from .world import PROVENANCE_SOURCES
+from src.sandy.infrastructure.persistence.state import SandyState
+from src.sandy.cognition.context.world import PROVENANCE_SOURCES
 
 try:
-    from .security import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
+    from src.sandy.security.authorization.security import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
 except ImportError:  # pragma: no cover
     SYSTEM_PRINCIPAL_ID = "system-primary"
     USER_PRINCIPAL_ID = "user-primary"

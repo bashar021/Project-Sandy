@@ -3,16 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from .conversation import (
+from src.sandy.cognition.context.conversation import (
     Conversation,
     ConversationError,
     ConversationMessage,
     ConversationStore,
 )
-from .model import ModelInterface, ModelMessage
+from src.sandy.providers.models.model import ModelInterface, ModelMessage
 
 if TYPE_CHECKING:
-    from .personality import InteractionContext, PersonalityService
+    from src.sandy.self.personality.personality import InteractionContext, PersonalityService
 
 
 @dataclass(frozen=True)

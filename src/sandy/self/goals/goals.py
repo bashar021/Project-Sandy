@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from .state import SandyState
-from .world import PROVENANCE_SOURCES, TEMPORAL_CLASSES
+from src.sandy.infrastructure.persistence.state import SandyState
+from src.sandy.cognition.context.world import PROVENANCE_SOURCES, TEMPORAL_CLASSES
 
 
 GOAL_STATUSES = frozenset(

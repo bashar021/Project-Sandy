@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import atexit
 
-from .kernel import create_kernel
+from src.sandy.core.kernel.kernel import create_kernel
 
 
 def main() -> None:

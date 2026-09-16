@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.agency import AgencyError, AgencyService, TEST_ECHO_CAPABILITY_ID
-from src.sandy.agents import AgentService
-from src.sandy.knowledge import create_knowledge
-from src.sandy.learning import LearningError, LearningService
-from src.sandy.memory import MEMORY_SOURCE_USER_CORRECTION
-from src.sandy.security import (
+from src.sandy.agency.actions import AgencyError, AgencyService, TEST_ECHO_CAPABILITY_ID
+from src.sandy.agency.agents import AgentService
+from src.sandy.cognition.knowledge import create_knowledge
+from src.sandy.cognition.learning import LearningError, LearningService
+from src.sandy.cognition.memory import MEMORY_SOURCE_USER_CORRECTION
+from src.sandy.security.authorization import (
     SYSTEM_PRINCIPAL_ID,
     USER_PRINCIPAL_ID,
     SecurityService,

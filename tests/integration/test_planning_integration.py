@@ -5,12 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from src.sandy.context import ContextService
-from src.sandy.goals import GoalsService
-from src.sandy.planning import PlanningService
+from src.sandy.cognition.context import ContextService
+from src.sandy.self.goals import GoalsService
+from src.sandy.cognition.planning import PlanningService
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_context_includes_planning_slice(
@@ -70,9 +70,9 @@ def test_no_autonomous_execution_or_invention(
 
 PROCESS_ONE = """
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({data_dir!r}))
 kernel = create_kernel(config=config, model=MockModel())
@@ -105,9 +105,9 @@ print("PROCESS_ONE_OK")
 
 PROCESS_TWO = """
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({data_dir!r}))
 kernel = create_kernel(config=config, model=MockModel())

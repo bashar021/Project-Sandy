@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
+from src.sandy.cognition.context import ContextService
 
 
 def test_no_hallucination_when_world_is_empty(context_service: ContextService):

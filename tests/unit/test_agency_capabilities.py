@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.agency import AgencyError, AgencyService, TEST_ECHO_CAPABILITY_ID
+from src.sandy.agency.actions import AgencyError, AgencyService, TEST_ECHO_CAPABILITY_ID
 
 
 def test_capability_create_get_list(agency_service: AgencyService):

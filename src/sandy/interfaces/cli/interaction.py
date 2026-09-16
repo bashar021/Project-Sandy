@@ -6,15 +6,15 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 from uuid import uuid4
 
-from .conversation_service import ConversationService
-from .perception import (
+from src.sandy.cognition.context.conversation_service import ConversationService
+from src.sandy.perception.text.perception import (
     PerceptionError,
     PerceptionInput,
     PerceptionOutput,
     PerceptionService,
 )
-from .state import SandyState
-from .world import PROVENANCE_SOURCES
+from src.sandy.infrastructure.persistence.state import SandyState
+from src.sandy.cognition.context.world import PROVENANCE_SOURCES
 
 
 INTERFACE_TYPES = frozenset({"cli", "text", "test"})

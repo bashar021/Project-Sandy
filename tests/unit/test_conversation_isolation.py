@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.sandy.conversation import ConversationStore
+from src.sandy.cognition.context import ConversationStore
 
 
 def test_conversation_isolation(conversation_store: ConversationStore):

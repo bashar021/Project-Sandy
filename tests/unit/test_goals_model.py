@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.goals import Goal, GoalsError, GoalsService
+from src.sandy.self.goals import Goal, GoalsError, GoalsService
 
 
 def test_valid_goal_create_and_serialize(goals_service: GoalsService):

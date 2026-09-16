@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.world import WorldModelError, WorldStore
+from src.sandy.cognition.context import WorldModelError, WorldStore
 
 
 ENTITY_CASES = [

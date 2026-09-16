@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.planning import PlanningError, PlanningService
-from src.sandy.reasoning import ReasoningEngine, ReasoningRequest
+from src.sandy.cognition.planning import PlanningError, PlanningService
+from src.sandy.cognition.reasoning import ReasoningEngine, ReasoningRequest
 
 
 def test_decision_options_factors_evaluation_and_selection(

@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from src.sandy.agency import AgencyError, TEST_ECHO_CAPABILITY_ID, ActionRequest
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
-from src.sandy.security import (
+from src.sandy.agency.actions import AgencyError, TEST_ECHO_CAPABILITY_ID, ActionRequest
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
+from src.sandy.security.authorization import (
     SANDY_PRINCIPAL_ID,
     SYSTEM_PRINCIPAL_ID,
     USER_PRINCIPAL_ID,
@@ -597,10 +597,10 @@ def test_hardening_restart_preserves_security_state(data_dir: Path) -> None:
     config = SandyConfig(data_dir=data_dir)
     script1 = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
-from src.sandy.security import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
+from src.sandy.security.authorization import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
@@ -612,9 +612,9 @@ print("PROCESS_ONE_OK")
 """
     script2 = f"""
 from pathlib import Path
-from src.sandy.config import SandyConfig
-from src.sandy.kernel import create_kernel
-from src.sandy.model import MockModel
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 config = SandyConfig(data_dir=Path({str(data_dir)!r}))
 k = create_kernel(config=config, model=MockModel())
@@ -628,7 +628,7 @@ print("RESTART_TEST_PASS")
 """
     r1 = subprocess.run(
         [sys.executable, "-c", script1],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,
         check=False,
@@ -636,7 +636,7 @@ print("RESTART_TEST_PASS")
     assert "PROCESS_ONE_OK" in r1.stdout, r1.stderr
     r2 = subprocess.run(
         [sys.executable, "-c", script2],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,
         check=False,
@@ -645,7 +645,7 @@ print("RESTART_TEST_PASS")
 
 
 def test_security_required_for_execution(state, config) -> None:
-    from src.sandy.agency import AgencyService
+    from src.sandy.agency.actions import AgencyService
 
     agency = AgencyService(
         state,

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from src.sandy.context import ContextService
-from src.sandy.reasoning import ReasoningEngine, ReasoningRequest
-from src.sandy.world import WorldStore
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.reasoning import ReasoningEngine, ReasoningRequest
+from src.sandy.cognition.context import WorldStore
 
 
 def test_conflicting_current_projects_detected(

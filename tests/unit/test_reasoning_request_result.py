@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.sandy.context import ContextService
-from src.sandy.reasoning import ReasoningError, ReasoningRequest, ReasoningResult
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.reasoning import ReasoningError, ReasoningRequest, ReasoningResult
 
 
 def test_valid_reasoning_request(context_service: ContextService):

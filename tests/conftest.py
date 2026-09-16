@@ -4,26 +4,26 @@ from pathlib import Path
 
 import pytest
 
-from src.sandy.agency import AgencyService
-from src.sandy.agents import AgentService
-from src.sandy.config import SandyConfig
-from src.sandy.context import ContextService
-from src.sandy.conversation import ConversationStore
-from src.sandy.conversation_service import ConversationService
-from src.sandy.goals import GoalStore, GoalsService, MotivationStore, ValueStore
-from src.sandy.identity import load_or_create_identity
-from src.sandy.interface import InteractionService, InterfaceService
-from src.sandy.kernel import SandyKernel, create_kernel
-from src.sandy.learning import LearningService
-from src.sandy.memory import MemoryStore
-from src.sandy.model import MockModel
-from src.sandy.perception import PerceptionService
-from src.sandy.personality import PersonalityService
-from src.sandy.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
-from src.sandy.reasoning import ReasoningEngine, ReasoningStore
-from src.sandy.security import SecurityService
-from src.sandy.state import SandyState
-from src.sandy.world import WorldStore
+from src.sandy.agency.actions import AgencyService
+from src.sandy.agency.agents import AgentService
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.cognition.context import ContextService
+from src.sandy.cognition.context import ConversationStore
+from src.sandy.cognition.context import ConversationService
+from src.sandy.self.goals import GoalStore, GoalsService, MotivationStore, ValueStore
+from src.sandy.core.identity import load_or_create_identity
+from src.sandy.interfaces.cli import InteractionService, InterfaceService
+from src.sandy.core.kernel import SandyKernel, create_kernel
+from src.sandy.cognition.learning import LearningService
+from src.sandy.cognition.memory import MemoryStore
+from src.sandy.providers.models import MockModel
+from src.sandy.perception.text import PerceptionService
+from src.sandy.self.personality import PersonalityService
+from src.sandy.cognition.planning import DecisionStore, PlanStore, PlanningService, PredictionStore
+from src.sandy.cognition.reasoning import ReasoningEngine, ReasoningStore
+from src.sandy.security.authorization import SecurityService
+from src.sandy.infrastructure.persistence import SandyState
+from src.sandy.cognition.context import WorldStore
 
 
 @pytest.fixture
@@ -168,7 +168,7 @@ def learning_service(
 ) -> LearningService:
     memory = MemoryStore(state)
     memory.initialize()
-    from src.sandy.knowledge import KnowledgeStore
+    from src.sandy.cognition.knowledge import KnowledgeStore
 
     knowledge = KnowledgeStore(state)
     knowledge.initialize()
@@ -194,7 +194,7 @@ def memory_store(state: SandyState) -> MemoryStore:
 
 @pytest.fixture
 def knowledge_store(state: SandyState):
-    from src.sandy.knowledge import KnowledgeStore
+    from src.sandy.cognition.knowledge import KnowledgeStore
 
     store = KnowledgeStore(state)
     store.initialize()

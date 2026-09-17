@@ -152,7 +152,6 @@ class ReasoningRequest:
             return {}
         if not isinstance(constraints, dict):
             raise ReasoningError("constraints must be a dictionary")
-        # Reject nested non-JSON-serializable values early.
         try:
             json.dumps(constraints)
         except (TypeError, ValueError) as exc:
@@ -501,7 +500,7 @@ class ReasoningEngine:
                 raise ReasoningError(f"Unsupported mode: {request.mode}")
         except ReasoningError:
             raise
-        except Exception as exc:  # pragma: no cover - defensive
+        except Exception as exc:
             result = self._build_result(
                 request=request,
                 status="failed",
@@ -521,7 +520,6 @@ class ReasoningEngine:
         return result
 
     def explain_reasoning(self, result: ReasoningResult) -> dict[str, Any]:
-        """User-facing inspection API based only on structured metadata."""
         if not isinstance(result, ReasoningResult):
             raise ReasoningError("result must be a ReasoningResult")
         return {
@@ -612,7 +610,6 @@ class ReasoningEngine:
     ) -> list[str]:
         contradictions: list[str] = []
 
-        # Structured goal/value conflicts from Goals layer.
         for item in getattr(snapshot, "goal_conflicts", []) or []:
             if isinstance(item, str) and item.strip():
                 contradictions.append(item.strip())
@@ -637,7 +634,6 @@ class ReasoningEngine:
                 "Current situation active_project has status=completed"
             )
 
-        # Same type + name with differing status.
         by_key: dict[tuple[str, str], list[str]] = {}
         for entity in (
             snapshot.active_projects
@@ -660,7 +656,6 @@ class ReasoningEngine:
                     + ", ".join(unique_statuses)
                 )
 
-        # Conflicting temporal classes for same-named events.
         event_temporal: dict[str, set[str]] = {}
         for entity in snapshot.recent_events:
             event_temporal.setdefault(entity.name, set()).add(entity.temporal_class)
@@ -670,7 +665,6 @@ class ReasoningEngine:
                     f"Event '{name}' marked both upcoming and historical"
                 )
 
-        # Conflicting "current project is X" claims in grounded memory (evidence only).
         memory_projects = self._memory_project_names(snapshot)
         if len(memory_projects) > 1:
             names = ", ".join(sorted(memory_projects.values(), key=str.lower))
@@ -687,7 +681,6 @@ class ReasoningEngine:
         return contradictions
 
     def _memory_project_names(self, snapshot: ContextSnapshot) -> dict[str, str]:
-        """Map normalized project name → display name from relevant memories."""
         found: dict[str, str] = {}
         for mem in list(getattr(snapshot, "relevant_memories", None) or []):
             content = str(getattr(mem, "content", "") or "")
@@ -801,12 +794,16 @@ class ReasoningEngine:
 
     def _question_focus(self, question: str) -> str:
         lowered = question.lower()
-        # Identity self-questions must not fall through to person/general.
+
         if _IDENTITY_QUESTION_RE.search(lowered):
             return "identity"
         if _CAPABILITY_QUESTION_RE.search(lowered):
             return "capability"
-        if "motivation" in lowered or "why is this goal" in lowered or "why is this important" in lowered:
+        if (
+            "motivation" in lowered
+            or "why is this goal" in lowered
+            or "why is this important" in lowered
+        ):
             return "motivation"
         if "value" in lowered or "values" in lowered:
             return "value"
@@ -818,7 +815,17 @@ class ReasoningEngine:
             return "task"
         if "goal" in lowered:
             return "goal"
-        if "preference" in lowered:
+        if any(
+            term in lowered
+            for term in (
+                "preference",
+                "favorite",
+                "favourite",
+                "prefer",
+                "like",
+                "dislike",
+            )
+        ):
             return "preference"
         if (
             "person" in lowered
@@ -1105,10 +1112,9 @@ class ReasoningEngine:
                     decision_factors=["Single current-project claim in memory"],
                     completed_at=completed_at,
                 )
-            # "Tell me everything about Project X" with no evidence → unknown.
+
             subject = self._person_subject(request.question)
             if not subject and "project" in request.question.lower():
-                # Extract named project after "about" / "project".
                 about = re.search(
                     r"(?i)(?:about|project)\s+([A-Za-z0-9][\w .'-]{1,60})\??\s*$",
                     request.question.strip(),
@@ -1367,12 +1373,10 @@ class ReasoningEngine:
             goal_id = request.constraints.get("goal_id")
             motivations = list(getattr(snapshot, "relevant_motivations", []) or [])
             if goal_id:
-                # Only report motivations already present for that goal in snapshot
-                # via relevant_motivations; do not invent.
                 matched = [
                     item
                     for item in motivations
-                    if True  # motivations in snapshot are already relevance-filtered
+                    if True
                 ]
                 if not matched:
                     return self._build_result(
@@ -1410,11 +1414,7 @@ class ReasoningEngine:
             return self._build_result(
                 request=request,
                 status="completed",
-                conclusion=(
-                    "Recorded motivations: "
-                    + descriptions
-                    + "."
-                ),
+                conclusion="Recorded motivations: " + descriptions + ".",
                 confidence=0.8,
                 assumptions=["Only explicitly linked motivations are reported"],
                 evidence=[
@@ -1430,6 +1430,77 @@ class ReasoningEngine:
                 contradictions=contradictions,
                 missing_information=[],
                 decision_factors=["Explicit motivation provenance only"],
+                completed_at=completed_at,
+            )
+
+        if focus == "preference":
+            memories = list(getattr(snapshot, "relevant_memories", None) or [])
+
+            if not memories:
+                return self._build_result(
+                    request=request,
+                    status="needs_information",
+                    conclusion="No preference information is currently recorded.",
+                    confidence=self.needs_info_confidence,
+                    assumptions=[],
+                    evidence=[],
+                    uncertainties=["No grounded preference memory is available"],
+                    contradictions=contradictions,
+                    missing_information=["Relevant preference information"],
+                    decision_factors=["Do not invent personal preferences"],
+                    completed_at=completed_at,
+                )
+
+            evidence = []
+            facts = []
+
+            for memory in memories:
+                content = str(getattr(memory, "content", "") or "").strip()
+                memory_id = str(getattr(memory, "memory_id", "") or "memory")
+
+                if not content:
+                    continue
+
+                facts.append(content)
+                evidence.append(
+                    ReasoningEvidence(
+                        source_type="memory",
+                        source_id=memory_id,
+                        field="content",
+                        fact=content[:240],
+                    )
+                )
+
+            if not facts:
+                return self._build_result(
+                    request=request,
+                    status="needs_information",
+                    conclusion="No preference information is currently recorded.",
+                    confidence=self.needs_info_confidence,
+                    assumptions=[],
+                    evidence=[],
+                    uncertainties=[
+                        "Grounded memory contained no usable preference facts"
+                    ],
+                    contradictions=contradictions,
+                    missing_information=["Relevant preference information"],
+                    decision_factors=["Do not invent personal preferences"],
+                    completed_at=completed_at,
+                )
+
+            return self._build_result(
+                request=request,
+                status="completed",
+                conclusion="Recorded preference information: " + "; ".join(facts),
+                confidence=0.8,
+                assumptions=["Preference is reported from stored memory evidence"],
+                evidence=evidence,
+                uncertainties=[
+                    "Memory evidence represents recorded user statements"
+                ],
+                contradictions=contradictions,
+                missing_information=[],
+                decision_factors=["Use grounded memory evidence for preferences"],
                 completed_at=completed_at,
             )
 
@@ -1463,7 +1534,6 @@ class ReasoningEngine:
                 completed_at=completed_at,
             )
 
-        # General answer: only report known identity + situation facts.
         known_bits: list[str] = []
         if snapshot.identity.get("name"):
             known_bits.append(f"Assistant identity is {snapshot.identity['name']}")
@@ -1508,9 +1578,7 @@ class ReasoningEngine:
             status="completed",
             conclusion="Known context: " + "; ".join(known_bits) + ".",
             confidence=0.65,
-            assumptions=[
-                "Only explicitly present context fields were used"
-            ],
+            assumptions=["Only explicitly present context fields were used"],
             evidence=evidence,
             uncertainties=[
                 "Answer is limited to available structured context fields"
@@ -1757,7 +1825,6 @@ class ReasoningEngine:
                     "compare items must be strings or objects with name"
                 )
 
-        # Only compare attributes explicitly provided on all items.
         attribute_keys = [
             key
             for key in sorted(
@@ -1796,7 +1863,6 @@ class ReasoningEngine:
                 )
                 differences.append(f"{key}: {paired}")
 
-        # Attributes present only on some items are missing comparison attributes.
         all_keys = {
             key
             for item in normalized
@@ -1906,7 +1972,6 @@ class ReasoningEngine:
                 score -= 5.0
                 factors.append("explicit avoid constraint")
 
-            # Temporal relevance boost if option mentions upcoming event names.
             for event in snapshot.recent_events:
                 if (
                     event.temporal_class == "upcoming"
@@ -2089,7 +2154,6 @@ class ReasoningEngine:
                 elif field_name == "deadline" and "deadline" not in request.constraints:
                     missing.append("deadline")
 
-        # Deduplicate while preserving order.
         dedup_missing: list[str] = []
         for item in missing:
             if item not in dedup_missing:

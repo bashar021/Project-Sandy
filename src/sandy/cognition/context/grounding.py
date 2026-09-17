@@ -149,6 +149,26 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 def _raw_tokens(text: str) -> set[str]:
     return {t.lower() for t in _TOKEN_RE.findall(text or "") if len(t) > 1}
 
+_PREFERENCE_QUERY_ALIASES: dict[str, tuple[str, ...]] = {
+    "favorite": ("favorite", "prefer", "like"),
+    "prefer": ("favorite", "prefer", "like"),
+    "like": ("favorite", "prefer", "like"),
+}
+
+def _expand_preference_query(query: str) -> str:
+    """Expand narrow preference wording for lexical memory retrieval."""
+    tokens = _raw_tokens(query)
+    expansions: set[str] = set()
+
+    for token in tokens:
+        expansions.update(_PREFERENCE_QUERY_ALIASES.get(token, ()))
+
+    if not expansions:
+        return query
+
+    return f"{query} {' '.join(sorted(expansions))}"
+
+
 
 def grounding_request_from_intelligence(
     request: Any,
@@ -198,7 +218,9 @@ class MemoryGroundingService:
         if not request.query:
             return ()
 
-        matches = self._memory.search_relevant(request.query, limit=limit)
+        # matches = self._memory.search_relevant(request.query, limit=limit)
+        search_query = _expand_preference_query(request.query)
+        matches = self._memory.search_relevant(search_query, limit=limit)
         items: list[MemoryGroundingItem] = []
         seen: set[str] = set()
         for match in matches:

@@ -460,6 +460,7 @@ class MemoryStore:
         limit: int = 5,
         memory_type: str | None = None,
         include_superseded: bool = False,
+        min_matched_terms: int = 0,
     ) -> list[MemoryMatch]:
         """
         Deterministic local relevance search over durable memories.
@@ -471,6 +472,8 @@ class MemoryStore:
             return []
         if limit <= 0:
             return []
+        if min_matched_terms < 0:
+            raise ValueError("min_matched_terms must be >= 0")
 
         query_tokens = tokenize(query)
         if not query_tokens and not _normalize_text(query):
@@ -489,8 +492,11 @@ class MemoryStore:
         scored: list[MemoryMatch] = []
         for memory in candidates:
             match = self.score_relevance(query, memory)
-            if match.score > 0 and match.matched_terms:
-                scored.append(match)
+            if match.score <= 0 or not match.matched_terms:
+                continue
+            if len(match.matched_terms) < min_matched_terms:
+                continue
+            scored.append(match)
 
         # Secondary recency signal among positive matches (bounded, deterministic).
         if scored:

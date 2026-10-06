@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 
 from src.sandy.core.kernel.kernel import create_kernel
+from src.sandy.cognition.memory.memory import tokenize
 
 
 def main() -> None:
@@ -67,7 +68,14 @@ def main() -> None:
                 print("Sandy: Please provide a search query.")
                 continue
 
-            matches = sandy.memory.search_relevant(query, limit=5)
+            # Interactive search should not display a record merely because it
+            # shares one generic word with a multi-term query.
+            query_terms = tokenize(query)
+            matches = sandy.memory.search_relevant(
+                query,
+                limit=5,
+                min_matched_terms=2 if len(query_terms) > 1 else 1,
+            )
 
             if not matches:
                 print("Sandy: I found no relevant memories.")

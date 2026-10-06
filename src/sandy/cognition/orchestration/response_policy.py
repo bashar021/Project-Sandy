@@ -30,6 +30,7 @@ _CAPABILITY_RE = re.compile(
     r"what do you have access to|"
     r"are you (?:able|allowed)|send (?:an )?email|"
     r"access (?:my |the )?(?:bank|files?)|read files?|"
+    r"(?:bank|financial)\s+(?:account|information|data)|"
     r"permission|authorized|approval"
     r")\b"
 )

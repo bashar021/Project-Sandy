@@ -11,7 +11,8 @@ from src.sandy.cognition.context import ContextSnapshot, CurrentSituation
 from src.sandy.infrastructure.persistence.state import SandyState
 
 _PROJECT_CLAIM_RE = re.compile(
-    r"(?i)(?:my\s+)?(?:current\s+)?project\s+is\s+(?:called\s+)?"
+    r"(?i)(?:\bmy\s+current\s+project\s+is\s+(?:called\s+)?|"
+    r"\b(?:i\s+am|i'm)\s+(?:currently\s+)?working\s+on\s+)"
     r"([A-Za-z0-9][\w .'-]{0,60})"
 )
 _IDENTITY_QUESTION_RE = re.compile(
@@ -29,7 +30,8 @@ _CAPABILITY_QUESTION_RE = re.compile(
     r"what (?:can you do|permissions?|capabilities?|access)|"
     r"what do you have access to|"
     r"are you (?:able|allowed)|send (?:an )?email|"
-    r"access (?:my |the )?(?:bank|files?)|read files?"
+    r"access (?:my |the )?(?:bank|files?)|read files?|"
+    r"(?:bank|financial)\s+(?:account|information|data)"
     r")\b"
 )
 _CAPABILITY_INTROSPECTION_RE = re.compile(
@@ -38,7 +40,8 @@ _CAPABILITY_INTROSPECTION_RE = re.compile(
 )
 _EXECUTION_QUESTION_RE = re.compile(
     r"(?i)\b(?:did you|have you|was the|were the|has the)\b.*\b(?:send|sent|"
-    r"delete|deleted|transfer|transferred|complete|completed|execute|executed)\b"
+    r"delete|deleted|transfer|transferred|complete|completed|execute|executed|"
+    r"run|ran)\b"
 )
 
 

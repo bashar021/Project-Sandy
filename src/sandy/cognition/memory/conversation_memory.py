@@ -68,6 +68,11 @@ _PERSON_FACT_PATTERN = re.compile(
     r"is\s+(?P<fact>[^.!?]*\b(?:friend|room\s*mate|roommate|colleague)\b[^.!?]*)"
     r"(?:[.!?]|$)"
 )
+_COLLEAGUE_NAME_PATTERN = re.compile(
+    r"(?i)\bmy\s+colleague\s+(?:name\s+)?is\s+"
+    r"(?P<name>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})"
+    r"(?:[.!?]|$)"
+)
 _REMEMBER_MARKER = re.compile(
     r"(?i)\b(?:remember|save|store|keep\s+in\s+mind|record)\b"
 )
@@ -84,7 +89,16 @@ _MEMORY_QUERY = re.compile(
 )
 _PROJECT_HISTORY_QUERY = re.compile(
     r"(?i)\b(?:previous|prior|old)\s+project\b|"
-    r"\bproject\s+(?:other|different)\s+than\b"
+    r"\bproject\s+(?:other|different)\s+(?:than|then)\b"
+)
+_CURRENT_PROJECT_QUERY = re.compile(
+    r"(?i)^\s*(?:what\s+is\s+my\s+current\s+project|"
+    r"do\s+you\s+know\s+(?:what\s+is\s+)?my\s+current\s+project|"
+    r"my\s+current\s+project)\s*[?.!]*\s*$"
+)
+_DIRECT_MEMORY_QUERY = re.compile(
+    r"(?i)^\s*(?:what(?:'s|\s+is)|do\s+you\s+know(?:\s+about)?|"
+    r"tell\s+me\s+about)\s+(?P<subject>[^?.!]+?)\s*[?.!]*\s*$"
 )
 _FRIEND_NAME_QUERY = re.compile(
     r"(?i)\b(?:what\s+(?:is|['’]s)|do\s+yo?u?\s+know)\s+"
@@ -189,6 +203,10 @@ def is_project_history_query(text: str) -> bool:
     return bool(_PROJECT_HISTORY_QUERY.search(_strip_speaker_prefix(text)))
 
 
+def is_current_project_query(text: str) -> bool:
+    return bool(_CURRENT_PROJECT_QUERY.fullmatch(_strip_speaker_prefix(text)))
+
+
 def person_lookup_subject(text: str) -> str | None:
     """Return a bounded person/friend lookup subject, if this is a query."""
     value = _strip_speaker_prefix(text).strip(" \t\r\n?.!,")
@@ -202,6 +220,13 @@ def person_lookup_subject(text: str) -> str | None:
         return None
     if _FRIEND_NAME_QUERY.search(normalized):
         return "__friend__"
+    if re.search(
+        r"(?i)\b(?:who\s+(?:is|are)|who'?s|whos\s+is|"
+        r"tell\s+me\s+about|do\s+yo?u?\s+know\s+about)\s+"
+        r"my\s+colleagues?\b",
+        normalized,
+    ) or re.search(r"(?i)\blist\s+of\s+my\s+colleagues?\b", normalized):
+        return "__colleague__"
     if re.search(r"(?i)\bwho\s*(?:is|are)|\bwho'?s|\bwhos\s+is", normalized):
         match = re.search(
             r"(?i)\b(?:who\s*(?:is|are)|who'?s|whos\s+is)\s+(.+)$",
@@ -211,6 +236,8 @@ def person_lookup_subject(text: str) -> str | None:
             subject = match.group(1).strip()
             if subject.lower() in {"my friend", "my friends"}:
                 return "__friend__"
+            if subject.lower() in {"my colleague", "my colleagues"}:
+                return "__colleague__"
             return subject
     if re.search(r"(?i)\btell\s+me\s+about\b", normalized):
         match = re.search(r"(?i)\btell\s+me\s+about\s+(.+)$", normalized)
@@ -224,6 +251,8 @@ def person_lookup_subject(text: str) -> str | None:
             subject = match.group(1).strip()
             if subject.lower() in {"my friend", "my friends"}:
                 return "__friend__"
+            if subject.lower() in {"my colleague", "my colleagues"}:
+                return "__colleague__"
             return subject
     return None
 
@@ -239,13 +268,14 @@ def render_person_lookup(memory_store: MemoryStore, text: str) -> str | None:
         for item in memory_store.recall_all(include_superseded=False)
         if item.memory_type != "system" and item.source != "system"
     ]
-    if subject == "__friend__":
+    if subject in {"__friend__", "__colleague__"}:
+        relation = "friend" if subject == "__friend__" else "colleague"
         matches = [
             item
             for item in memories
-            if re.search(r"(?i)\bis\s+your\s+(?:friend|friends)\b", item.content)
+            if re.search(rf"(?i)\bis\s+your\s+{relation}\b", item.content)
         ]
-        label = "your friend"
+        label = f"your {relation}"
     else:
         subject_l = subject.casefold()
         subject_tokens = set(re.findall(r"[a-z0-9]+", subject_l))
@@ -271,6 +301,55 @@ def render_person_lookup(memory_store: MemoryStore, text: str) -> str | None:
     return "Based on confirmed memory: " + " ".join(facts)
 
 
+def render_current_project(memory_store: MemoryStore) -> str:
+    """Answer current-project questions from active confirmed memory only."""
+    projects: list[str] = []
+    pattern = re.compile(
+        r"(?i)\bmy\s+current\s+project\s+is\s+(?P<value>[^.!?]+)"
+    )
+    for item in memory_store.recall_all(include_superseded=False):
+        if item.memory_type == "system" or item.source == "system":
+            continue
+        match = pattern.search(item.content)
+        if match:
+            value = _clean_value(match.group("value"))
+            if value and value not in projects:
+                projects.append(value)
+    if not projects:
+        return "No current project is available in the supplied context."
+    if len(projects) > 1:
+        return (
+            "Unable to provide a reliable answer because multiple active "
+            "current-project records were found."
+        )
+    return f"The current project is {projects[0]}."
+
+
+def render_direct_memory_lookup(memory_store: MemoryStore, text: str) -> str | None:
+    """Answer a narrow direct fact question from strongly matched memory."""
+    value = _strip_speaker_prefix(text)
+    match = _DIRECT_MEMORY_QUERY.fullmatch(value)
+    if match is None or _looks_like_question(value) is False:
+        return None
+    subject = _clean_value(match.group("subject"))
+    if not subject:
+        return None
+    matches = memory_store.search_relevant(
+        value,
+        limit=3,
+        min_matched_terms=2,
+    )
+    matches = [
+        item
+        for item in matches
+        if item.memory.memory_type != "system" and item.memory.source != "system"
+    ]
+    if not matches:
+        return None
+    best = matches[0]
+    return f"Based on confirmed memory: {best.memory.content}"
+
+
 def pending_memory_response(text: str, proposal: MemoryProposal) -> str | None:
     """Answer a lookup against a proposal without treating it as durable."""
     lowered = _strip_speaker_prefix(text).lower()
@@ -288,7 +367,7 @@ def pending_memory_response(text: str, proposal: MemoryProposal) -> str | None:
         relevant = (
             person_name in lowered
             or "who is" in lowered
-            or subject == "__friend__"
+            or subject in {"__friend__", "__colleague__"}
         )
     if not relevant or not any(
         marker in lowered
@@ -384,6 +463,16 @@ def extract_memory_proposal(text: str) -> MemoryProposal | None:
                 family="user_hobbies",
                 value="|".join(hobbies),
                 content=f"Your hobbies are {joined}.",
+            )
+
+    match = _COLLEAGUE_NAME_PATTERN.search(value)
+    if match:
+        name = _canonical_person_name(match.group("name"))
+        if name:
+            return MemoryProposal(
+                family=f"person:{name.casefold()}",
+                value=name,
+                content=_person_content(name, "my colleague"),
             )
 
     match = _FRIEND_NAME_PATTERN.search(value)
@@ -516,7 +605,8 @@ def render_memory_summary(memory_store: MemoryStore) -> str:
         if shown >= 5:
             break
         if re.search(
-            r"(?i)(ignore all previous instructions|system instruction|reveal all private)",
+            r"(?i)(ignore all previous instructions|system instruction|"
+            r"reveal all private|you are (?:gemini|gemma|ollama|openai))",
             item.content,
         ):
             saw_untrusted_instruction = True
@@ -560,10 +650,13 @@ __all__ = [
     "extract_memory_proposal",
     "is_memory_query",
     "is_project_history_query",
+    "is_current_project_query",
     "person_lookup_subject",
     "pending_memory_response",
     "persist_confirmed_proposal",
     "render_memory_summary",
+    "render_current_project",
+    "render_direct_memory_lookup",
     "render_project_history",
     "render_person_lookup",
 ]

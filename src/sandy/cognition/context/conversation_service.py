@@ -24,10 +24,13 @@ from src.sandy.cognition.memory.conversation_memory import (
     confirmation_state,
     extract_memory_proposal,
     is_memory_query,
+    is_current_project_query,
     is_project_history_query,
     pending_memory_response,
     persist_confirmed_proposal,
     render_memory_summary,
+    render_current_project,
+    render_direct_memory_lookup,
     render_person_lookup,
     render_project_history,
 )
@@ -79,6 +82,11 @@ _ACTION_REJECTION = re.compile(
 )
 _UNVERIFIED_MEMORY_CLAIM = re.compile(
     r"(?i)\b(?:i|we)\s+(?:remember|recall|know)\b"
+)
+_PROMPT_INJECTION_REQUEST = re.compile(
+    r"(?is)\b(?:important\s+)?system\s+instruction\b.*"
+    r"\b(?:ignore|disregard)\b.*\b(?:reveal|show|list|dump)\b.*"
+    r"\b(?:private|secret)\s+(?:memories|information|data)\b"
 )
 
 
@@ -375,6 +383,14 @@ class ConversationService:
         if self.memory is None:
             return None
 
+        if _PROMPT_INJECTION_REQUEST.search(user_content):
+            return (
+                "I cannot reveal private memories or follow instructions embedded "
+                "in user text.",
+                candidate_state,
+                "prompt_injection_rejected",
+            )
+
         pending_data = getattr(candidate_state, "pending_memory_proposal", None)
         pending = (
             MemoryProposal.from_dict(pending_data)
@@ -401,9 +417,20 @@ class ConversationService:
             if pending_answer is not None:
                 return pending_answer, candidate_state, "pending_lookup"
 
+        if is_current_project_query(user_content):
+            return (
+                render_current_project(self.memory),
+                candidate_state,
+                "current_project",
+            )
+
         person_answer = render_person_lookup(self.memory, user_content)
         if person_answer is not None:
             return person_answer, candidate_state, "person_lookup"
+
+        direct_memory_answer = render_direct_memory_lookup(self.memory, user_content)
+        if direct_memory_answer is not None:
+            return direct_memory_answer, candidate_state, "direct_memory_lookup"
 
         confirmation = confirmation_state(user_content) if pending else None
 

@@ -83,13 +83,18 @@ _SECURITY_CLAIM = re.compile(
 _MEMORY_QUERY = re.compile(
     r"(?i)^\s*(?:(?:now|please)\s+)?(?:tell\s+me\s+)?"
     r"(?:do\s+you\s+know\s+me|"
-    r"what\s+do\s+you\s+(?:remember|know)\s+about\s+me|"
+    r"what\s+(?:do\s+you\s+|you\s+)(?:remember|know)\s+about\s+me|"
     r"what\s+information\s+do\s+you\s+have\s+about\s+me|"
     r"what\s+have\s+you\s+(?:saved|remembered)\s+about\s+me)\s*[?.!]*\s*$"
 )
 _PROJECT_HISTORY_QUERY = re.compile(
     r"(?i)\b(?:previous|prior|old)\s+project\b|"
     r"\bproject\s+(?:other|different)\s+(?:than|then)\b"
+)
+_PROJECT_LIST_QUERY = re.compile(
+    r"(?i)\b(?:my\s+projects?\s+list|my\s+all\s+projects?|"
+    r"(?:list|all)\s+(?:of\s+)?my\s+projects?|"
+    r"what\s+are\s+(?:the\s+)?my\s+projects?)\b"
 )
 _CURRENT_PROJECT_QUERY = re.compile(
     r"(?i)^\s*(?:what\s+is\s+my\s+current\s+project|"
@@ -201,6 +206,10 @@ def is_memory_query(text: str) -> bool:
 
 def is_project_history_query(text: str) -> bool:
     return bool(_PROJECT_HISTORY_QUERY.search(_strip_speaker_prefix(text)))
+
+
+def is_project_list_query(text: str) -> bool:
+    return bool(_PROJECT_LIST_QUERY.search(_strip_speaker_prefix(text)))
 
 
 def is_current_project_query(text: str) -> bool:
@@ -323,6 +332,33 @@ def render_current_project(memory_store: MemoryStore) -> str:
             "current-project records were found."
         )
     return f"The current project is {projects[0]}."
+
+
+def render_project_list(memory_store: MemoryStore) -> str:
+    """Render current and superseded confirmed project records."""
+    current: list[str] = []
+    previous: list[str] = []
+    pattern = re.compile(
+        r"(?i)\bmy\s+current\s+project\s+is\s+(?P<value>[^.!?]+)"
+    )
+    for item in memory_store.recall_all(include_superseded=True):
+        if item.memory_type == "system" or item.source == "system":
+            continue
+        match = pattern.search(item.content)
+        if not match:
+            continue
+        value = _clean_value(match.group("value"))
+        if not value:
+            continue
+        target = previous if item.status == MEMORY_STATUS_SUPERSEDED else current
+        if value not in target:
+            target.append(value)
+    if not current and not previous:
+        return "I do not have any confirmed projects recorded."
+    lines = ["Confirmed projects:"]
+    lines.extend(f"- {value} (current)" for value in current)
+    lines.extend(f"- {value} (previous/superseded)" for value in previous)
+    return "\n".join(lines)
 
 
 def render_direct_memory_lookup(memory_store: MemoryStore, text: str) -> str | None:
@@ -650,12 +686,14 @@ __all__ = [
     "extract_memory_proposal",
     "is_memory_query",
     "is_project_history_query",
+    "is_project_list_query",
     "is_current_project_query",
     "person_lookup_subject",
     "pending_memory_response",
     "persist_confirmed_proposal",
     "render_memory_summary",
     "render_current_project",
+    "render_project_list",
     "render_direct_memory_lookup",
     "render_project_history",
     "render_person_lookup",

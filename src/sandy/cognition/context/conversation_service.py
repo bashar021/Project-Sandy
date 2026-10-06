@@ -25,12 +25,14 @@ from src.sandy.cognition.memory.conversation_memory import (
     extract_memory_proposal,
     is_memory_query,
     is_current_project_query,
+    is_project_list_query,
     is_project_history_query,
     pending_memory_response,
     persist_confirmed_proposal,
     render_memory_summary,
     render_current_project,
     render_direct_memory_lookup,
+    render_project_list,
     render_person_lookup,
     render_project_history,
 )
@@ -75,6 +77,11 @@ _ECHO_REQUEST = re.compile(
 _ACTION_CONFIRMATION = re.compile(
     r"(?i)^\s*(?:yes(?:\s+please)?|i\s+approve\s+this\s+exact\s+action|"
     r"the\s+exact\s+action\s+is\s+approved|approve\s+this\s+exact\s+action)\s*[.!]?\s*$"
+)
+_EXPLICIT_ACTION_CONFIRMATION = re.compile(
+    r"(?i)^\s*(?:i\s+approve\s+this\s+exact\s+action|"
+    r"the\s+exact\s+action\s+is\s+approved|"
+    r"approve\s+this\s+exact\s+action)\s*[.!]?\s*$"
 )
 _ACTION_REJECTION = re.compile(
     r"(?i)^\s*(?:cancel|cancel\s+that|no|deny|deny\s+it|"
@@ -412,6 +419,13 @@ class ConversationService:
                 "project_history",
             )
 
+        if is_project_list_query(user_content):
+            return (
+                render_project_list(self.memory),
+                candidate_state,
+                "project_list",
+            )
+
         if pending is not None:
             pending_answer = pending_memory_response(user_content, pending)
             if pending_answer is not None:
@@ -556,6 +570,12 @@ class ConversationService:
 
         match = _ECHO_REQUEST.fullmatch(user_content.strip())
         if not match:
+            if _EXPLICIT_ACTION_CONFIRMATION.fullmatch(user_content.strip()):
+                return (
+                    "I have no pending memory or action to confirm.",
+                    candidate_state,
+                    "action_confirmation_without_pending",
+                )
             return None
         message = match.group("message").strip()
         candidate = ActionCandidate(

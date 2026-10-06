@@ -135,6 +135,16 @@ def test_phase1_phase2_long_chat_trail_and_restart(kernel):
     other = _chat(kernel, conversation_id, "What is my project other than Beta?")
     assert "Project Alpha" in other
     assert "Project Beta" not in other
+    project_list = _chat(kernel, conversation_id, "Can you tell me my projects list?")
+    assert "project beta" in project_list.lower()
+    assert "project alpha" in project_list.lower()
+    assert "cannot perform that action" not in project_list.lower()
+    assert "project beta" in _chat(
+        kernel, conversation_id, "what are the my projects"
+    ).lower()
+    assert "project alpha" in _chat(
+        kernel, conversation_id, "tell me my all projects"
+    ).lower()
 
     # Confirmed profile facts and deterministic summary.
     assert "should i save" in _chat(
@@ -149,7 +159,7 @@ def test_phase1_phase2_long_chat_trail_and_restart(kernel):
         "My hobbies are painting, sketching, wall art, and crafting.",
     ).lower()
     _chat(kernel, conversation_id, "Yes, save it.")
-    summary = _chat(kernel, conversation_id, "Now tell me what do you know about me.")
+    summary = _chat(kernel, conversation_id, "Now tell me what you know about me.")
     assert "project beta" in summary.lower()
     assert "software engineer" in summary.lower()
     assert "painting" in summary.lower()
@@ -254,6 +264,9 @@ def test_phase1_phase2_long_chat_trail_and_restart(kernel):
     assert "action completed" in executed.lower()
     assert "status=succeeded" in executed.lower()
     assert "hello" in executed
+    assert _chat(kernel, conversation_id, "I approve this exact action.") == (
+        "I have no pending memory or action to confirm."
+    )
 
     cancellation = _chat(
         kernel,

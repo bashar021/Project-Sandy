@@ -84,6 +84,16 @@ def test_load_model_provider_config_uses_sandy_config_not_independent_env(
     assert cfg.model_name == "from-env"
 
 
+def test_sandy_data_dir_can_be_isolated_for_acceptance(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    isolated = tmp_path / "acceptance-data"
+    monkeypatch.setenv("SANDY_DATA_DIR", str(isolated))
+    config = get_config()
+    assert config.data_dir == isolated
+
+
 def test_model_provider_config_direct_construction_still_works():
     cfg = ModelProviderConfig(provider="mock", model_name="x")
     assert create_model_provider(cfg).generate(

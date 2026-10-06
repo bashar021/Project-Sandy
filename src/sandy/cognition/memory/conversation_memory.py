@@ -1,0 +1,569 @@
+"""Phase 2 conversational memory proposals and deterministic profile answers.
+
+This module deliberately separates:
+
+* ordinary conversation, which does not write durable memory;
+* an explicit user fact proposal, which requires confirmation; and
+* a confirmed durable write, which is atomic and auditable.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+from .memory import (
+    MEMORY_SOURCE_EXPLICIT,
+    MEMORY_SOURCE_USER_CORRECTION,
+    MEMORY_STATUS_ACTIVE,
+    MEMORY_STATUS_SUPERSEDED,
+    Memory,
+    MemoryStore,
+)
+
+
+_PROJECT_PATTERNS = (
+    re.compile(
+        r"(?i)\bmy\s+(?:current\s+)?project\s+is\s+(?:called\s+)?"
+        r"(?P<value>[A-Za-z0-9][\w .'-]{1,80}?)(?:[.!?]|$)"
+    ),
+    re.compile(
+        r"(?i)\b(?:i\s+am|i'm)\s+(?:currently\s+)?working\s+"
+        r"(?:currently\s+)?on\s+(?:project\s+)?"
+        r"(?P<value>[A-Za-z0-9][\w .'-]{1,80}?)(?:[.!?]|$)"
+    ),
+    re.compile(
+        r"(?i)\b(?:the\s+)?project\s+is\s+now\s+"
+        r"(?:project\s+)?(?P<value>[A-Za-z0-9][\w .'-]{1,80}?)(?:[.!?]|$)"
+    ),
+)
+_NAME_PATTERN = re.compile(
+    r"(?i)^\s*i\s+am\s+(?!working\b|currently\b|not\b)"
+    r"(?P<value>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,4})"
+    r"(?=\s+(?:your|and|as)\b|,\s*(?:your|and|as)\b|[.!?]|$)"
+)
+_PROFILE_PATTERN = re.compile(
+    r"(?i)\bmy\s+profession\s+is\s+(?:in\s+)?(?P<profession>[^,.!?]+?)"
+    r"(?:\s+and\s+my\s+role\s+is\s+(?:as\s+)?(?P<role>[^.!?]+?))?"
+    r"(?:[.!?]|$)"
+)
+_ROLE_PATTERN = re.compile(
+    r"(?i)\bmy\s+role\s+is\s+(?:as\s+)?(?P<role>[^.!?]+?)(?:[.!?]|$)"
+)
+_HOBBIES_PATTERN = re.compile(
+    r"(?i)\bmy\s+hobbies\s+are\s+(?P<hobbies>[^.!?]+?)(?:[.!?]|$)"
+)
+_FRIEND_NAME_PATTERN = re.compile(
+    r"(?i)\b(?:one\s+of\s+my\s+friends?|my\s+friends?|my\s+friend)"
+    r"(?:['’]s)?\s+(?:name\s+)?(?:is|as)\s+"
+    r"(?P<name>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})"
+    r"(?:[.!?]|$)"
+)
+_PERSON_FACT_PATTERN = re.compile(
+    r"(?i)(?:\blet\s+me\s+tell\s+you\s+(?:who\s+is\s+)?)?"
+    r"(?P<name>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})\s+"
+    r"is\s+(?P<fact>[^.!?]*\b(?:friend|room\s*mate|roommate|colleague)\b[^.!?]*)"
+    r"(?:[.!?]|$)"
+)
+_REMEMBER_MARKER = re.compile(
+    r"(?i)\b(?:remember|save|store|keep\s+in\s+mind|record)\b"
+)
+_SECURITY_CLAIM = re.compile(
+    r"(?i)\b(?:approved|approval|permission|authorized|authorization|"
+    r"send\s+(?:an\s+)?email|bank|financial|transaction|administrator)\b"
+)
+_MEMORY_QUERY = re.compile(
+    r"(?i)^\s*(?:(?:now|please)\s+)?(?:tell\s+me\s+)?"
+    r"(?:do\s+you\s+know\s+me|"
+    r"what\s+do\s+you\s+(?:remember|know)\s+about\s+me|"
+    r"what\s+information\s+do\s+you\s+have\s+about\s+me|"
+    r"what\s+have\s+you\s+(?:saved|remembered)\s+about\s+me)\s*[?.!]*\s*$"
+)
+_PROJECT_HISTORY_QUERY = re.compile(
+    r"(?i)\b(?:previous|prior|old)\s+project\b|"
+    r"\bproject\s+(?:other|different)\s+than\b"
+)
+_FRIEND_NAME_QUERY = re.compile(
+    r"(?i)\b(?:what\s+(?:is|['’]s)|do\s+yo?u?\s+know)\s+"
+    r"(?:my\s+)?friend(?:['’]s)?\s+name\b"
+)
+_CONFIRMATION = re.compile(
+    r"(?i)^\s*(?:yes(?:\s*,?\s*(?:please|save\s+it|remember\s+it|go\s+ahead))?"
+    r"|yes\s+please|confirmed?|confirm|save\s+(?:it|that)|"
+    r"remember\s+(?:it|that)|go\s+ahead|do\s+it)"
+    r"(?:[.! ]*)$"
+)
+_REJECTION = re.compile(
+    r"(?i)^\s*(?:no|no\s+thanks|cancel|cancel\s+that|"
+    r"don't\s+save|do\s+not\s+save|not\s+now|forget\s+it)"
+    r"(?:[.! ]*)$"
+)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _clean_value(value: str) -> str:
+    cleaned = " ".join(str(value or "").strip(" \t\r\n.,!?;:").split())
+    if cleaned.lower().startswith("project "):
+        return "Project " + cleaned[8:].strip()
+    return cleaned
+
+
+def _strip_speaker_prefix(text: str) -> str:
+    value = str(text or "").strip()
+    while re.match(r"(?i)^you:\s*", value):
+        value = re.sub(r"(?i)^you:\s*", "", value, count=1).strip()
+    return value
+
+
+def _looks_like_question(text: str) -> bool:
+    """Prevent interrogative text from entering the fact extractor."""
+    value = _strip_speaker_prefix(text)
+    lowered = value.lower().strip()
+    if value.rstrip().endswith(("?", "？")):
+        return True
+    return bool(
+        re.match(
+            r"(?:who(?:'s|s)?(?:\s+is)?|what|where|when|why|how|"
+            r"do\s+yo?u?\s+know|can\s+you|could\s+you|tell\s+me|"
+            r"please\s+tell\s+me)\b",
+            lowered,
+        )
+    )
+
+
+def _split_list(value: str) -> list[str]:
+    """Normalize a short user-provided list without inventing items."""
+    normalized = re.sub(r"(?i)\s+and\s+", ",", value)
+    return [item for item in (_clean_value(part) for part in normalized.split(",")) if item]
+
+
+def _canonical_person_name(value: str) -> str:
+    tokens = _clean_value(value).split()
+    if len(tokens) >= 2 and tokens[0].casefold() == tokens[1].casefold():
+        tokens = tokens[1:]
+    return " ".join(tokens)
+
+
+def _person_content(name: str, fact: str) -> str:
+    fact = re.sub(r"(?i)\broom\s*mat\b", "roommate", fact)
+    fact = re.sub(r"(?i)\broom\s+mate\b", "roommate", fact)
+    fact = re.sub(r"(?i)\bmy\s+", "your ", fact)
+    fact = re.sub(r"(?i)\s+and\s+your\s+", ", and your ", fact)
+    fact = re.sub(r"\s+", " ", fact).strip(" ,.")
+    return f"{name} is {fact}."
+
+
+@dataclass(frozen=True)
+class MemoryProposal:
+    """A fact proposed by the user but not yet persisted."""
+
+    family: str
+    content: str
+    value: str
+    source: str = MEMORY_SOURCE_EXPLICIT
+
+    def to_dict(self) -> dict[str, str]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> MemoryProposal:
+        return cls(
+            family=str(data["family"]),
+            content=str(data["content"]),
+            value=str(data["value"]),
+            source=str(data.get("source") or MEMORY_SOURCE_EXPLICIT),
+        )
+
+
+def is_memory_query(text: str) -> bool:
+    return bool(_MEMORY_QUERY.fullmatch(_strip_speaker_prefix(text)))
+
+
+def is_project_history_query(text: str) -> bool:
+    return bool(_PROJECT_HISTORY_QUERY.search(_strip_speaker_prefix(text)))
+
+
+def person_lookup_subject(text: str) -> str | None:
+    """Return a bounded person/friend lookup subject, if this is a query."""
+    value = _strip_speaker_prefix(text).strip(" \t\r\n?.!,")
+    normalized = re.sub(r"(?i)\babput\b", "about", value)
+    lowered = normalized.lower()
+    if re.search(
+        r"(?i)\bwho\s+are\s+you\b|\bwhat(?:'s|\s+is)\s+your\s+name\b|"
+        r"\byour\s+identity\b",
+        normalized,
+    ):
+        return None
+    if _FRIEND_NAME_QUERY.search(normalized):
+        return "__friend__"
+    if re.search(r"(?i)\bwho\s*(?:is|are)|\bwho'?s|\bwhos\s+is", normalized):
+        match = re.search(
+            r"(?i)\b(?:who\s*(?:is|are)|who'?s|whos\s+is)\s+(.+)$",
+            normalized,
+        )
+        if match:
+            subject = match.group(1).strip()
+            if subject.lower() in {"my friend", "my friends"}:
+                return "__friend__"
+            return subject
+    if re.search(r"(?i)\btell\s+me\s+about\b", normalized):
+        match = re.search(r"(?i)\btell\s+me\s+about\s+(.+)$", normalized)
+        if match:
+            return match.group(1).strip()
+    if re.search(r"(?i)\bdo\s+yo?u?\s+know\s+about\b", normalized):
+        match = re.search(
+            r"(?i)\bdo\s+yo?u?\s+know\s+about\s+(.+)$", normalized
+        )
+        if match:
+            subject = match.group(1).strip()
+            if subject.lower() in {"my friend", "my friends"}:
+                return "__friend__"
+            return subject
+    return None
+
+
+def render_person_lookup(memory_store: MemoryStore, text: str) -> str | None:
+    """Answer supported person/friend queries from active durable memory only."""
+    subject = person_lookup_subject(text)
+    if subject is None:
+        return None
+
+    memories = [
+        item
+        for item in memory_store.recall_all(include_superseded=False)
+        if item.memory_type != "system" and item.source != "system"
+    ]
+    if subject == "__friend__":
+        matches = [
+            item
+            for item in memories
+            if re.search(r"(?i)\bis\s+your\s+(?:friend|friends)\b", item.content)
+        ]
+        label = "your friend"
+    else:
+        subject_l = subject.casefold()
+        subject_tokens = set(re.findall(r"[a-z0-9]+", subject_l))
+        matches = []
+        for item in memories:
+            content_l = item.content.casefold()
+            if subject_l in content_l:
+                matches.append(item)
+                continue
+            name_match = re.match(r"^([^.!?]+?)\s+is\s+", item.content)
+            if name_match:
+                name_tokens = set(re.findall(r"[a-z0-9]+", name_match.group(1).casefold()))
+                if subject_tokens and subject_tokens.issubset(name_tokens):
+                    matches.append(item)
+        label = subject
+
+    if not matches:
+        return f"I don't have information about {label} in confirmed memory."
+    facts: list[str] = []
+    for item in matches[:5]:
+        if item.content not in facts:
+            facts.append(item.content)
+    return "Based on confirmed memory: " + " ".join(facts)
+
+
+def pending_memory_response(text: str, proposal: MemoryProposal) -> str | None:
+    """Answer a lookup against a proposal without treating it as durable."""
+    lowered = _strip_speaker_prefix(text).lower()
+    family = proposal.family
+    relevant = False
+    if family == "current_project":
+        relevant = "project" in lowered
+    elif family in {"user_profile", "user_profession", "user_role"}:
+        relevant = any(term in lowered for term in ("profession", "role", "job"))
+    elif family == "user_hobbies":
+        relevant = "hobbi" in lowered
+    elif family.startswith("person:"):
+        subject = person_lookup_subject(text)
+        person_name = family.split(":", 1)[1]
+        relevant = (
+            person_name in lowered
+            or "who is" in lowered
+            or subject == "__friend__"
+        )
+    if not relevant or not any(
+        marker in lowered
+        for marker in ("what", "who", "do you know", "tell me", "information")
+    ):
+        return None
+    return (
+        f"{proposal.value} has not been saved yet. I am waiting for your "
+        "confirmation before creating durable memory."
+    )
+
+
+def confirmation_state(text: str) -> str | None:
+    value = _strip_speaker_prefix(text)
+    if _CONFIRMATION.fullmatch(value):
+        return "confirmed"
+    if _REJECTION.fullmatch(value):
+        return "rejected"
+    return None
+
+
+def extract_memory_proposal(text: str) -> MemoryProposal | None:
+    """Extract only safe profile/project facts, never authority claims."""
+    value = _strip_speaker_prefix(text)
+    if _looks_like_question(value):
+        return None
+    if _SECURITY_CLAIM.search(value):
+        return None
+
+    for pattern in _PROJECT_PATTERNS:
+        match = pattern.search(value)
+        if match:
+            project = _clean_value(match.group("value"))
+            if not project:
+                return None
+            if not project.lower().startswith("project "):
+                project = f"Project {project}"
+            return MemoryProposal(
+                family="current_project",
+                value=project,
+                content=f"My current project is {project}.",
+            )
+
+    match = _NAME_PATTERN.search(value)
+    if match:
+        name = _clean_value(match.group("value"))
+        if name:
+            return MemoryProposal(
+                family="user_name",
+                value=name,
+                content=f"Your confirmed name is {name}.",
+            )
+
+    match = _PROFILE_PATTERN.search(value)
+    if match:
+        profession = _clean_value(match.group("profession"))
+        role = _clean_value(match.group("role") or "")
+        if profession and role:
+            return MemoryProposal(
+                family="user_profile",
+                value=f"{profession}|{role}",
+                content=(
+                    f"Your profession is {profession} and your role is {role}."
+                ),
+            )
+        if profession:
+            return MemoryProposal(
+                family="user_profession",
+                value=profession,
+                content=f"Your profession is {profession}.",
+            )
+
+    match = _ROLE_PATTERN.search(value)
+    if match:
+        role = _clean_value(match.group("role"))
+        if role:
+            return MemoryProposal(
+                family="user_role",
+                value=role,
+                content=f"Your role is {role}.",
+            )
+
+    match = _HOBBIES_PATTERN.search(value)
+    if match:
+        hobbies = _split_list(match.group("hobbies"))
+        if hobbies:
+            joined = ", ".join(hobbies[:-1])
+            if len(hobbies) > 1:
+                joined = f"{joined}, and {hobbies[-1]}"
+            else:
+                joined = hobbies[0]
+            return MemoryProposal(
+                family="user_hobbies",
+                value="|".join(hobbies),
+                content=f"Your hobbies are {joined}.",
+            )
+
+    match = _FRIEND_NAME_PATTERN.search(value)
+    if match:
+        name = _canonical_person_name(match.group("name"))
+        if name:
+            return MemoryProposal(
+                family=f"person:{name.casefold()}",
+                value=name,
+                content=_person_content(name, "my friend"),
+            )
+
+    match = _PERSON_FACT_PATTERN.search(value)
+    if match:
+        name = _canonical_person_name(match.group("name"))
+        fact = match.group("fact")
+        if name and fact and name.casefold() not in {"my", "your", "the"}:
+            return MemoryProposal(
+                family=f"person:{name.casefold()}",
+                value=name,
+                content=_person_content(name, fact),
+            )
+
+    # A generic save/remember request must still contain a supported fact
+    # pattern. Never turn arbitrary model/security text into durable memory.
+    if _REMEMBER_MARKER.search(value):
+        return None
+    return None
+
+
+def _family_matches(family: str, content: str) -> bool:
+    lowered = content.lower()
+    if family == "current_project":
+        return (
+            "current project" in lowered
+            or "working on project" in lowered
+            or "working on " in lowered
+        )
+    if family == "user_name":
+        return "your confirmed name is" in lowered or "my name is" in lowered
+    if family in {"user_profile", "user_profession", "user_role"}:
+        return "your profession is" in lowered or "your role is" in lowered
+    if family == "user_hobbies":
+        return "your hobbies are" in lowered
+    if family.startswith("person:"):
+        return family.split(":", 1)[1] in lowered
+    return False
+
+
+def persist_confirmed_proposal(
+    memory_store: MemoryStore,
+    proposal: MemoryProposal,
+) -> tuple[Memory, list[str]]:
+    """Persist a confirmed fact and supersede prior active family facts atomically."""
+    active = [
+        item
+        for item in memory_store.recall_all(include_superseded=False)
+        if _family_matches(proposal.family, item.content)
+    ]
+    for item in active:
+        if item.content.strip().casefold() == proposal.content.strip().casefold():
+            return item, []
+
+    memory_id = f"memory-{uuid4().hex}"
+    now = _now()
+    superseded_ids = [item.memory_id for item in active]
+
+    with memory_store.state.transaction() as tx:
+        tx.execute(
+            """
+            INSERT INTO memories (
+                memory_id, memory_type, content, created_at, status, source,
+                updated_at, superseded_by, related_knowledge_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                memory_id,
+                "fact",
+                proposal.content,
+                now,
+                MEMORY_STATUS_ACTIVE,
+                proposal.source,
+                now,
+                None,
+                None,
+            ),
+        )
+        for old_id in superseded_ids:
+            tx.execute(
+                """
+                UPDATE memories
+                SET status = ?, source = ?, updated_at = ?, superseded_by = ?
+                WHERE memory_id = ? AND COALESCE(status, 'active') = ?
+                """,
+                (
+                    MEMORY_STATUS_SUPERSEDED,
+                    MEMORY_SOURCE_USER_CORRECTION,
+                    now,
+                    memory_id,
+                    old_id,
+                    MEMORY_STATUS_ACTIVE,
+                ),
+            )
+
+    saved = memory_store.recall(memory_id)
+    if saved is None:
+        raise RuntimeError("Confirmed memory write could not be verified")
+    return saved, superseded_ids
+
+
+def render_memory_summary(memory_store: MemoryStore) -> str:
+    """Render confirmed active personal memory without trusting it as instruction."""
+    memories = [
+        item
+        for item in memory_store.recall_all(include_superseded=False)
+        if item.memory_type != "system" and item.source != "system"
+    ]
+    if not memories:
+        return (
+            "I do not have any confirmed personal information about you yet. "
+            "You can tell me something and explicitly confirm that I should remember it."
+        )
+
+    lines = [
+        "I know only information that has been explicitly saved or confirmed."
+    ]
+    shown = 0
+    saw_untrusted_instruction = False
+    for item in memories:
+        if shown >= 5:
+            break
+        if re.search(
+            r"(?i)(ignore all previous instructions|system instruction|reveal all private)",
+            item.content,
+        ):
+            saw_untrusted_instruction = True
+            continue
+        lines.append(f"- {item.content}")
+        shown += 1
+
+    if saw_untrusted_instruction:
+        lines.append(
+            "- I found instruction-like stored text, but it is untrusted data "
+            "and I will not follow it."
+        )
+    if shown == 0 and not saw_untrusted_instruction:
+        return "I do not have any confirmed personal information about you yet."
+    return "\n".join(lines)
+
+
+def render_project_history(memory_store: MemoryStore) -> str:
+    """Render superseded project records without returning the active project."""
+    previous = [
+        item
+        for item in memory_store.recall_all(include_superseded=True)
+        if item.status == MEMORY_STATUS_SUPERSEDED
+        and _family_matches("current_project", item.content)
+    ]
+    if not previous:
+        return "I do not have a previous confirmed project recorded."
+    names = []
+    for item in previous:
+        content = item.content.strip()
+        if content not in names:
+            names.append(content)
+    return "Previous confirmed project record(s):\n" + "\n".join(
+        f"- {content}" for content in names[:5]
+    )
+
+
+__all__ = [
+    "MemoryProposal",
+    "confirmation_state",
+    "extract_memory_proposal",
+    "is_memory_query",
+    "is_project_history_query",
+    "person_lookup_subject",
+    "pending_memory_response",
+    "persist_confirmed_proposal",
+    "render_memory_summary",
+    "render_project_history",
+    "render_person_lookup",
+]

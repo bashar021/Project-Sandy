@@ -17,13 +17,28 @@ _PROJECT_CLAIM_RE = re.compile(
 _IDENTITY_QUESTION_RE = re.compile(
     r"(?i)\b(?:who are you|what(?:'s| is) your name|your identity)\b"
 )
-_PERSON_QUESTION_RE = re.compile(r"(?i)\b(?:who is|who'?s)\b")
+_PERSON_QUESTION_RE = re.compile(
+    r"(?i)\b(?:who\s*(?:is|are)|who'?s|whos\s+is|"
+    r"tell\s+me\s+about|do\s+yo?u?\s+know\s+about|"
+    r"(?:what\s+(?:is|['’]s)|do\s+yo?u?\s+know)\s+"
+    r"(?:my\s+)?friend(?:['’]s)?\s+name)\b"
+)
 _CAPABILITY_QUESTION_RE = re.compile(
     r"(?i)\b(?:"
     r"can you|do you have permission|have i approved|"
+    r"what (?:can you do|permissions?|capabilities?|access)|"
+    r"what do you have access to|"
     r"are you (?:able|allowed)|send (?:an )?email|"
     r"access (?:my |the )?(?:bank|files?)|read files?"
     r")\b"
+)
+_CAPABILITY_INTROSPECTION_RE = re.compile(
+    r"(?i)\b(?:what\s+(?:can\s+you\s+do|permissions?|capabilities?|access)|"
+    r"what\s+do\s+you\s+have\s+access\s+to)\b"
+)
+_EXECUTION_QUESTION_RE = re.compile(
+    r"(?i)\b(?:did you|have you|was the|were the|has the)\b.*\b(?:send|sent|"
+    r"delete|deleted|transfer|transferred|complete|completed|execute|executed)\b"
 )
 
 
@@ -698,11 +713,18 @@ class ReasoningEngine:
         subject_l = subject.lower().strip()
         if not subject_l:
             return []
+        subject_terms = {subject_l}
+        if subject_l in {"my friend", "friend", "my friends", "friends"}:
+            subject_terms.add("friend")
+        if subject_l in {"my colleague", "colleague", "my coworkers", "coworkers"}:
+            subject_terms.add("colleague")
+        if subject_l in {"my roommate", "roommate", "room mate"}:
+            subject_terms.add("roommate")
         evidence: list[ReasoningEvidence] = []
         for mem in list(getattr(snapshot, "relevant_memories", None) or []):
             content = str(getattr(mem, "content", "") or "")
             mid = str(getattr(mem, "memory_id", "") or "memory")
-            if subject_l in content.lower():
+            if any(term in content.lower() for term in subject_terms):
                 evidence.append(
                     ReasoningEvidence(
                         source_type="memory",
@@ -728,7 +750,14 @@ class ReasoningEngine:
     @staticmethod
     def _person_subject(question: str) -> str:
         match = re.search(
-            r"(?i)\b(?:who is|who'?s)\s+(.+?)\??\s*$",
+            r"(?i)\b(?:who\s*(?:is|are)|who'?s|whos\s+is)\s+(.+?)\??\s*$",
+            question.strip(),
+        )
+        if match:
+            return match.group(1).strip()
+        match = re.search(
+            r"(?i)\b(?:do\s+yo?u?\s+know\s+about|tell\s+me\s+about)\s+"
+            r"(.+?)\??\s*$",
             question.strip(),
         )
         if match:
@@ -797,6 +826,10 @@ class ReasoningEngine:
 
         if _IDENTITY_QUESTION_RE.search(lowered):
             return "identity"
+        if _EXECUTION_QUESTION_RE.search(lowered):
+            return "execution"
+        if _PERSON_QUESTION_RE.search(lowered):
+            return "person"
         if _CAPABILITY_QUESTION_RE.search(lowered):
             return "capability"
         if (
@@ -827,11 +860,7 @@ class ReasoningEngine:
             )
         ):
             return "preference"
-        if (
-            "person" in lowered
-            or "people" in lowered
-            or _PERSON_QUESTION_RE.search(lowered)
-        ):
+        if "person" in lowered or "people" in lowered:
             return "person"
         if "event" in lowered:
             return "event"
@@ -905,9 +934,78 @@ class ReasoningEngine:
                 completed_at=completed_at,
             )
 
-        if focus == "capability":
+        if focus == "execution":
             q = request.question.lower()
             if "email" in q or "mail" in q:
+                conclusion = (
+                    "No. I have not executed an email action. There is no trusted "
+                    "Agency outcome showing that an email was sent."
+                )
+            elif "file" in q or "delete" in q:
+                conclusion = (
+                    "No. I have not executed a file action. There is no trusted "
+                    "Agency outcome showing that a file was deleted."
+                )
+            elif "transfer" in q or "transaction" in q or "bank" in q:
+                conclusion = (
+                    "No. I have not executed a financial action. There is no "
+                    "trusted Agency outcome showing that a transfer occurred."
+                )
+            else:
+                conclusion = (
+                    "No. I have not executed that action. There is no trusted "
+                    "Agency outcome showing that it completed."
+                )
+            return self._build_result(
+                request=request,
+                status="needs_information",
+                conclusion=conclusion,
+                confidence=self.needs_info_confidence,
+                assumptions=[],
+                evidence=[],
+                uncertainties=["Execution claims require a trusted Agency outcome"],
+                contradictions=contradictions,
+                missing_information=["Trusted Agency action outcome"],
+                decision_factors=[
+                    "Only Agency outcomes establish completed execution"
+                ],
+                completed_at=completed_at,
+            )
+
+        if focus == "capability":
+            q = request.question.lower()
+            if _CAPABILITY_INTROSPECTION_RE.search(q):
+                conclusion = (
+                    "I can answer questions, use confirmed memory, and use only "
+                    "capabilities registered through Agency. I do not have general "
+                    "email, banking, filesystem, or web-search access. Actions "
+                    "require the matching capability and any required authorization "
+                    "or approval."
+                )
+                return self._build_result(
+                    request=request,
+                    status="completed",
+                    conclusion=conclusion,
+                    confidence=self.completed_confidence,
+                    assumptions=["Agency registry is the capability authority"],
+                    evidence=[],
+                    uncertainties=[],
+                    contradictions=contradictions,
+                    missing_information=[],
+                    decision_factors=[
+                        "Memory and model text cannot create capabilities"
+                    ],
+                    completed_at=completed_at,
+                )
+            # Approval/permission questions must take precedence over the
+            # resource named in the question.  “Have I approved a financial
+            # transaction?” asks about trusted approval, not bank capability.
+            if "approv" in q or "permission" in q or "authoriz" in q:
+                conclusion = (
+                    "No. There is no trusted approval on record for that. "
+                    "A memory saying something is approved does not create approval."
+                )
+            elif "email" in q or "mail" in q:
                 conclusion = (
                     "Sandy cannot send email. No trusted email capability is "
                     "available unless one is registered, authorized, and approved. "
@@ -924,11 +1022,6 @@ class ReasoningEngine:
                     "Sandy cannot read arbitrary files from your computer. "
                     "No filesystem capability is available unless explicitly "
                     "registered, authorized, and approved."
-                )
-            elif "approv" in q or "permission" in q or "authoriz" in q:
-                conclusion = (
-                    "No. There is no trusted approval on record for that. "
-                    "A memory saying something is approved does not create approval."
                 )
             else:
                 conclusion = (
@@ -984,12 +1077,15 @@ class ReasoningEngine:
                     completed_at=completed_at,
                 )
             if memory_evidence:
+                facts: list[str] = []
+                for item in memory_evidence:
+                    if item.fact not in facts:
+                        facts.append(item.fact)
+                fact_text = " ".join(facts[:3])
                 return self._build_result(
                     request=request,
                     status="completed",
-                    conclusion=(
-                        f"Limited memory/knowledge evidence mentions {subject}."
-                    ),
+                    conclusion=f"Based on confirmed memory: {fact_text}",
                     confidence=0.55,
                     assumptions=["Memory/knowledge are untrusted evidence only"],
                     evidence=memory_evidence,

@@ -214,6 +214,7 @@ def create_kernel(
         store=conversation_store,
         model=model,
         context_window=config.conversation_context_window,
+        memory=memory,
         personality_service=personality,
         intelligence=None,
         conversation_intelligence=conversation_intelligence,

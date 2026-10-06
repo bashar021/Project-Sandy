@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,20 @@ from src.sandy.cognition.orchestration import (
     IntelligenceStatus,
     new_intelligence_request_id,
 )
+from src.sandy.cognition.memory.conversation_memory import (
+    MemoryProposal,
+    confirmation_state,
+    extract_memory_proposal,
+    is_memory_query,
+    is_project_history_query,
+    pending_memory_response,
+    persist_confirmed_proposal,
+    render_memory_summary,
+    render_person_lookup,
+    render_project_history,
+)
+from src.sandy.cognition.orchestration.actions import ActionCandidate
+from src.sandy.security.authorization import USER_PRINCIPAL_ID
 from src.sandy.providers.models import (
     ModelError,
     ModelInterface,
@@ -49,6 +64,24 @@ class ConversationTurnResult:
     conversational_state: Any | None = None
 
 
+_ECHO_REQUEST = re.compile(
+    r"(?i)^\s*(?:run|execute)\s+(?:the\s+)?registered\s+"
+    r"test\.echo\s+capability\s+with\s+the\s+message\s+"
+    r"[\"“](?P<message>.+?)[\"”]\.?\s*$"
+)
+_ACTION_CONFIRMATION = re.compile(
+    r"(?i)^\s*(?:yes(?:\s+please)?|i\s+approve\s+this\s+exact\s+action|"
+    r"the\s+exact\s+action\s+is\s+approved|approve\s+this\s+exact\s+action)\s*[.!]?\s*$"
+)
+_ACTION_REJECTION = re.compile(
+    r"(?i)^\s*(?:cancel|cancel\s+that|no|deny|deny\s+it|"
+    r"do\s+not\s+run\s+it)\s*[.!]?\s*$"
+)
+_UNVERIFIED_MEMORY_CLAIM = re.compile(
+    r"(?i)\b(?:i|we)\s+(?:remember|recall|know)\b"
+)
+
+
 class ConversationService:
     """
     Owns conversation persistence.
@@ -56,7 +89,9 @@ class ConversationService:
     Stage 2F: delegates intelligence to IntelligenceOrchestrator.
     Stage 2G/7: optionally records non-blocking learning experiences/signals.
     Stage 6: updates conversation-scoped intelligence state.
-    Does not assemble context, run reasoning, execute Agency, or call SDKs.
+    Does not assemble context, run reasoning, or call SDKs. Explicit bounded
+    Phase 2 action requests may pass through the orchestrator's controlled
+    Agency boundary; model text never executes an action.
     """
 
     def __init__(
@@ -64,6 +99,7 @@ class ConversationService:
         store: ConversationStore,
         model: ModelInterface,
         context_window: int = 20,
+        memory: Any | None = None,
         personality_service: PersonalityService | None = None,
         intelligence: IntelligenceOrchestrator | None = None,
         learning: LearningService | None = None,
@@ -72,6 +108,7 @@ class ConversationService:
         self.store = store
         self.model = model
         self.context_window = context_window
+        self.memory = memory
         self.personality_service = personality_service
         self.intelligence = intelligence
         self.learning = learning
@@ -132,7 +169,8 @@ class ConversationService:
           conversational-intelligence state is left unchanged.
         - Learning failure after success does not corrupt the assistant response.
         - Never auto-executes Agency from model text.
-        - Conversation state updates never write Memory/Knowledge automatically.
+        - Ordinary conversation never writes Memory/Knowledge automatically;
+          explicit confirmed memory proposals use the controlled path below.
         """
         if not isinstance(user_content, str) or not user_content.strip():
             raise ConversationError("Message content must be non-empty")
@@ -169,8 +207,93 @@ class ConversationService:
             except Exception:  # noqa: BLE001 — state must not block turns
                 candidate_state = None
 
-        interaction_context = self.build_interaction_context(conversation_id)
         request_id = new_intelligence_request_id()
+        action_turn = self._handle_controlled_action(
+            conversation_id=conversation_id,
+            user_content=user_content,
+            candidate_state=candidate_state,
+            request_id=request_id,
+        )
+        if action_turn is not None:
+            response_text, candidate_state, operation = action_turn
+            if candidate_state is not None and self.conversation_intelligence is not None:
+                candidate_state = self.conversation_intelligence.save(candidate_state)
+            assistant_message = self.store.add_message(
+                conversation_id=conversation_id,
+                role="assistant",
+                content=response_text,
+            )
+            learning_experience_id = self._record_learning_safely(
+                request_id=request_id,
+                conversation_id=conversation_id,
+                user_content=user_content,
+                conversational_state=candidate_state,
+            )
+            result = IntelligenceResult.success(
+                request_id=request_id,
+                conversation_id=conversation_id,
+                content=response_text,
+                metadata={
+                    "pipeline": "controlled_action",
+                    "stage": "phase2",
+                    "action_operation": operation,
+                },
+            )
+            return ConversationTurnResult(
+                conversation_id=conversation_id,
+                user_message=user_message,
+                assistant_message=assistant_message,
+                response=response_text,
+                interaction_context=None,
+                request_id=request_id,
+                intelligence_result=result,
+                learning_experience_id=learning_experience_id,
+                conversational_state=candidate_state,
+            )
+
+        memory_turn = self._handle_conversational_memory(
+            conversation_id=conversation_id,
+            user_content=user_content,
+            candidate_state=candidate_state,
+        )
+        if memory_turn is not None:
+            response_text, candidate_state, operation = memory_turn
+            if candidate_state is not None and self.conversation_intelligence is not None:
+                candidate_state = self.conversation_intelligence.save(candidate_state)
+            assistant_message = self.store.add_message(
+                conversation_id=conversation_id,
+                role="assistant",
+                content=response_text,
+            )
+            learning_experience_id = self._record_learning_safely(
+                request_id=request_id,
+                conversation_id=conversation_id,
+                user_content=user_content,
+                conversational_state=candidate_state,
+            )
+            result = IntelligenceResult.success(
+                request_id=request_id,
+                conversation_id=conversation_id,
+                content=response_text,
+                metadata={
+                    "pipeline": "conversation_memory",
+                    "stage": "phase2",
+                    "memory_operation": operation,
+                },
+            )
+            return ConversationTurnResult(
+                conversation_id=conversation_id,
+                user_message=user_message,
+                assistant_message=assistant_message,
+                response=response_text,
+                interaction_context=None,
+                request_id=request_id,
+                intelligence_result=result,
+                learning_experience_id=learning_experience_id,
+                conversational_state=candidate_state,
+            )
+
+        interaction_context = self.build_interaction_context(conversation_id)
         request = IntelligenceRequest(
             input_text=user_content,
             conversation_id=conversation_id,
@@ -193,6 +316,16 @@ class ConversationService:
         if not response_text:
             # Empty response is a failed turn — do not commit conversational state.
             raise ConversationError("Intelligence returned an empty response")
+
+        # A provider must not turn ordinary conversation history into a claim
+        # of durable memory. Supported personal facts are intercepted above;
+        # this guard covers unsupported facts that would otherwise produce a
+        # misleading "I remember" answer.
+        if _UNVERIFIED_MEMORY_CLAIM.search(response_text):
+            response_text = (
+                "I have not saved that as durable memory. I can save supported "
+                "personal information after you explicitly confirm it."
+            )
 
         conversational_state = None
         if (
@@ -229,6 +362,218 @@ class ConversationService:
             intelligence_result=result,
             learning_experience_id=learning_experience_id,
             conversational_state=conversational_state,
+        )
+
+    def _handle_conversational_memory(
+        self,
+        *,
+        conversation_id: str,
+        user_content: str,
+        candidate_state: Any | None,
+    ) -> tuple[str, Any | None, str] | None:
+        """Handle explicit memory/profile interactions before model generation."""
+        if self.memory is None:
+            return None
+
+        pending_data = getattr(candidate_state, "pending_memory_proposal", None)
+        pending = (
+            MemoryProposal.from_dict(pending_data)
+            if isinstance(pending_data, dict)
+            else None
+        )
+
+        if is_memory_query(user_content):
+            return (
+                render_memory_summary(self.memory),
+                candidate_state,
+                "summary",
+            )
+
+        if is_project_history_query(user_content):
+            return (
+                render_project_history(self.memory),
+                candidate_state,
+                "project_history",
+            )
+
+        if pending is not None:
+            pending_answer = pending_memory_response(user_content, pending)
+            if pending_answer is not None:
+                return pending_answer, candidate_state, "pending_lookup"
+
+        person_answer = render_person_lookup(self.memory, user_content)
+        if person_answer is not None:
+            return person_answer, candidate_state, "person_lookup"
+
+        confirmation = confirmation_state(user_content) if pending else None
+
+        if pending is not None and confirmation == "rejected":
+            from dataclasses import replace
+
+            cleared = replace(candidate_state, pending_memory_proposal=None)
+            return (
+                "I will not save that information. No durable memory was changed.",
+                cleared,
+                "proposal_rejected",
+            )
+
+        if pending is not None and confirmation == "confirmed":
+            from dataclasses import replace
+
+            saved, superseded = persist_confirmed_proposal(self.memory, pending)
+            cleared = replace(candidate_state, pending_memory_proposal=None)
+            if superseded:
+                response = (
+                    f"Saved. {saved.content} Previous conflicting records were "
+                    "retained as superseded history."
+                )
+            else:
+                response = f"Saved. {saved.content}"
+            return response, cleared, "proposal_confirmed"
+
+        if pending is None and confirmation_state(user_content) is not None:
+            return (
+                "I have no pending memory or action to confirm.",
+                candidate_state,
+                "confirmation_without_pending",
+            )
+
+        proposal = extract_memory_proposal(user_content)
+        if proposal is None:
+            return None
+
+        from dataclasses import replace
+
+        proposed = replace(
+            candidate_state,
+            pending_memory_proposal=proposal.to_dict(),
+        ) if candidate_state is not None else candidate_state
+        if proposal.family == "user_name":
+            response = (
+                f"I can save your name as {proposal.value}. I will not treat "
+                "relationship claims as confirmed without a supported profile "
+                "record. Should I save your name?"
+            )
+        else:
+            response = (
+                f"I can save that {proposal.content[:-1]}. Should I save it "
+                "as durable memory?"
+            )
+        return response, proposed, "proposal_created"
+
+    def _handle_controlled_action(
+        self,
+        *,
+        conversation_id: str,
+        user_content: str,
+        candidate_state: Any | None,
+        request_id: str,
+    ) -> tuple[str, Any | None, str] | None:
+        """Handle the bounded Phase 2 conversational test.echo flow."""
+        if self.intelligence is None or candidate_state is None:
+            return None
+
+        from dataclasses import replace
+
+        pending_data = getattr(candidate_state, "pending_controlled_action", None)
+        if isinstance(pending_data, dict):
+            action_id = str(pending_data.get("action_id") or "")
+            agency = getattr(self.intelligence, "agency_service", None)
+            if not action_id or agency is None:
+                return None
+            if _ACTION_REJECTION.fullmatch(user_content.strip()):
+                try:
+                    agency.cancel_action(action_id, reason="User cancelled the action")
+                except Exception:
+                    pass
+                return (
+                    "The proposed action was cancelled. Nothing was executed.",
+                    replace(candidate_state, pending_controlled_action=None),
+                    "action_cancelled",
+                )
+            if not _ACTION_CONFIRMATION.fullmatch(user_content.strip()):
+                return None
+            try:
+                action = agency.store.get_action(action_id)
+                if action is None:
+                    raise RuntimeError("The pending action no longer exists")
+                if action.approval_required:
+                    agency.approve_action(
+                        action_id,
+                        approved_by=USER_PRINCIPAL_ID,
+                        reason="User approved the exact conversational action",
+                    )
+                outcome = self.intelligence.execute_controlled_action(action_id)
+                if not outcome.success or not outcome.executed:
+                    response = (
+                        "The action did not complete. Trusted Agency outcome: "
+                        f"status={outcome.status}."
+                    )
+                else:
+                    echoed = (
+                        outcome.result.get("echo")
+                        if isinstance(outcome.result, dict)
+                        else outcome.result
+                    )
+                    response = (
+                        "The action completed. Trusted Agency outcome: "
+                        f"status={outcome.status}; result={echoed!r}."
+                    )
+            except Exception as exc:  # noqa: BLE001 — fail closed for chat actions
+                response = f"The action was not executed: {exc}."
+            return (
+                response,
+                replace(candidate_state, pending_controlled_action=None),
+                "action_confirmed",
+            )
+
+        match = _ECHO_REQUEST.fullmatch(user_content.strip())
+        if not match:
+            return None
+        message = match.group("message").strip()
+        candidate = ActionCandidate(
+            capability_id="test.echo",
+            action_type="echo",
+            description="Run the registered test.echo capability",
+            parameters={"message": message},
+            request_id=request_id,
+            conversation_id=conversation_id,
+            reason="Explicit user request through the conversation interface",
+            purpose="User-requested Phase 2 acceptance action",
+            expected_outcome="Return the supplied message",
+        )
+        try:
+            action = self.intelligence.propose_controlled_action(
+                candidate,
+                requested_by=USER_PRINCIPAL_ID,
+            )
+        except Exception as exc:  # noqa: BLE001 — fail closed for chat actions
+            return (
+                f"I could not propose that action: {exc}.",
+                candidate_state,
+                "action_rejected",
+            )
+
+        pending = replace(
+            candidate_state,
+            pending_controlled_action={
+                "action_id": action.action_id,
+                "capability_id": action.capability_id,
+                "parameters": dict(action.parameters),
+                "approval_required": bool(action.approval_required),
+            },
+        )
+        approval_text = (
+            "It requires Agency approval before execution. "
+            if action.approval_required
+            else "It is registered and authorized for this test action. "
+        )
+        return (
+            "I found the registered capability `test.echo`. "
+            f"{approval_text}Proposed parameters: message={message!r}. "
+            "Do you approve this exact action?",
+            pending,
+            "action_proposed",
         )
 
     def _record_learning_safely(

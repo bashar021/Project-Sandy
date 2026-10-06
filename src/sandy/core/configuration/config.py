@@ -130,6 +130,10 @@ def get_config() -> SandyConfig:
     numeric env values raise ``ConfigurationError`` (not raw ``ValueError``).
     """
     overrides: dict = {}
+    if (value := _env_raw("SANDY_DATA_DIR")) is not None:
+        # Acceptance and recovery runs must be able to select an isolated
+        # database without changing application code or the repository data.
+        overrides["data_dir"] = Path(value).expanduser()
     if (value := _env_raw("MODEL_PROVIDER")) is not None:
         overrides["model_provider"] = value
     if (value := _env_raw("MODEL_NAME")) is not None:

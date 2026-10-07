@@ -2,15 +2,17 @@
 
 ## Status
 
-**IMPLEMENTATION IN PROGRESS — STAGES 1, 2, 3, AND 4 COMPLETE**
+**IMPLEMENTATION IN PROGRESS — STAGES 1 THROUGH 6 COMPLETE**
 
 Planning authorization date: **2026-10-07**
 
 Progress: Phase 3 Stage 1 (additive memory contracts and schema migration) was
 implemented and verified on **2026-10-07**. The accepted Stage 2 candidate and
 confirmation policy, hybrid local semantic retrieval, and core memory lifecycle
-are complete. The knowledge graph and broader conversational robustness remain
-future Phase 3 work.
+are complete. Stages 5 and 6 now provide canonical personal entities and typed
+relationships, safe alias resolution, bounded graph grounding, and integration
+through the existing ContextAssembler and ReasoningEngine. Stage 7 conversation
+quality and Stage 8 reliability/provider hardening remain.
 
 Phase 2 is closed. Phase 3 may be implemented only through the identity,
 persistence, conversation, orchestration, security, and Agency contracts that
@@ -27,6 +29,7 @@ Phase 2 established. Phase 2 behavior remains a mandatory regression baseline.
 | `04_PHASE_3_IMPLEMENTATION_GAP_AUDIT.md` | Current implementation truth and remaining acceptance gaps |
 | `05_PHASE_3_STAGE_3_4_ACCEPTANCE_TRAIL.md` | Manual chat trail and automated verification for Stages 3 and 4 |
 | `06_PHASE_3_STAGES_1_TO_4_ACCEPTANCE_TRAIL.md` | Combined manual and automated acceptance trail before Stage 5 |
+| `07_PHASE_3_STAGES_5_6_ACCEPTANCE_TRAIL.md` | Manual and automated acceptance trail for graph and integration stages |
 
 ## Source of truth order
 

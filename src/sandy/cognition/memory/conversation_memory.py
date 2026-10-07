@@ -68,6 +68,14 @@ _PERSON_FACT_PATTERN = re.compile(
     r"is\s+(?P<fact>[^.!?]*\b(?:friend|room\s*mate|roommate|colleague)\b[^.!?]*)"
     r"(?:[.!?]|$)"
 )
+_PERSON_PROJECT_HISTORY_PATTERN = re.compile(
+    r"(?i)^\s*(?:this\s+)?"
+    r"(?P<name>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})"
+    r"(?:\s+who\s+is\s+my\s+(?:friend|colleague|room\s*mate|roommate))?"
+    r"\s+(?:is\s+)?(?:also\s+)?worked\s+(?:with\s+me\s+)?on\s+"
+    r"(?:project\s+)?(?P<project>[A-Za-z0-9][\w .'-]{1,80}?)"
+    r"(?:\s+(?:with\s+me|apart\s+from\b.*))?[.!?]?\s*$"
+)
 _COLLEAGUE_NAME_PATTERN = re.compile(
     r"(?i)\bmy\s+colleague\s+(?:name\s+)?is\s+"
     r"(?P<name>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})"
@@ -228,6 +236,10 @@ def is_memory_explanation_query(text: str) -> bool:
 def person_lookup_subject(text: str) -> str | None:
     """Return a bounded person/friend lookup subject, if this is a query."""
     value = _strip_speaker_prefix(text).strip(" \t\r\n?.!,")
+    # A relative clause such as "Deepak who is my friend" must not turn a
+    # relationship statement into a lookup before proposal extraction runs.
+    if _PERSON_PROJECT_HISTORY_PATTERN.match(value):
+        return None
     normalized = re.sub(r"(?i)\babput\b", "about", value)
     lowered = normalized.lower()
     if re.search(
@@ -595,6 +607,21 @@ def extract_memory_proposal(text: str) -> MemoryProposal | None:
                 content=_person_content(name, "my friend"),
             )
 
+    match = _PERSON_PROJECT_HISTORY_PATTERN.match(value)
+    if match:
+        name = _canonical_person_name(
+            re.sub(r"(?i)\s+also$", "", match.group("name")).strip()
+        )
+        project = _clean_value(match.group("project"))
+        if name and project:
+            if not project.casefold().startswith("project "):
+                project = f"Project {project}"
+            return MemoryProposal(
+                family=f"person_project:{name.casefold()}:{project.casefold()}",
+                value=f"{name}|{project}",
+                content=f"{name} previously worked with you on {project}.",
+            )
+
     match = _PERSON_FACT_PATTERN.search(value)
     if match:
         name = _canonical_person_name(match.group("name"))
@@ -629,6 +656,9 @@ def _family_matches(family: str, content: str) -> bool:
         return "your hobbies are" in lowered
     if family.startswith("person:"):
         return family.split(":", 1)[1] in lowered
+    if family.startswith("person_project:"):
+        _, name, project = family.split(":", 2)
+        return name in lowered and project in lowered and "previously worked" in lowered
     return False
 
 

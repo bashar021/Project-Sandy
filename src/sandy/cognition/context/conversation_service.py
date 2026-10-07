@@ -36,6 +36,7 @@ from src.sandy.cognition.memory.conversation_memory import (
     render_memory_explanation,
     render_project_list,
     render_person_lookup,
+    person_lookup_subject,
     render_project_history,
 )
 from src.sandy.cognition.orchestration.actions import ActionCandidate
@@ -121,6 +122,7 @@ class ConversationService:
         intelligence: IntelligenceOrchestrator | None = None,
         learning: LearningService | None = None,
         conversation_intelligence: ConversationIntelligenceService | None = None,
+        knowledge_graph: Any | None = None,
     ) -> None:
         self.store = store
         self.model = model
@@ -130,6 +132,7 @@ class ConversationService:
         self.intelligence = intelligence
         self.learning = learning
         self.conversation_intelligence = conversation_intelligence
+        self.knowledge_graph = knowledge_graph
 
     def create_conversation(
         self,
@@ -455,6 +458,16 @@ class ConversationService:
                 "current_project",
             )
 
+        if self.knowledge_graph is not None:
+            graph_answer = self.knowledge_graph.answer_query(user_content)
+            if graph_answer is not None:
+                return graph_answer, candidate_state, "personal_graph_lookup"
+            subject = person_lookup_subject(user_content)
+            if subject and subject != "__friend__":
+                graph_answer = self.knowledge_graph.describe_person(subject)
+                if graph_answer is not None:
+                    return graph_answer, candidate_state, "personal_graph_lookup"
+
         person_answer = render_person_lookup(self.memory, user_content)
         if person_answer is not None:
             return person_answer, candidate_state, "person_lookup"
@@ -479,6 +492,8 @@ class ConversationService:
             from dataclasses import replace
 
             saved, superseded = persist_confirmed_proposal(self.memory, pending)
+            if self.knowledge_graph is not None:
+                self.knowledge_graph.ingest_confirmed_memory(saved)
             cleared = replace(candidate_state, pending_memory_proposal=None)
             if superseded:
                 response = (

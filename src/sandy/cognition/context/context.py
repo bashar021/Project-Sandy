@@ -121,6 +121,8 @@ class ContextSnapshot:
     request_id: str | None = None
     current_interaction: CurrentInteraction | None = None
     relevant_knowledge: list[Any] = field(default_factory=list)
+    # Stage 5/6 — canonical personal entity/relationship facts, bounded at assembly.
+    relevant_personal_knowledge: list[Any] = field(default_factory=list)
     assembly_sources: tuple[str, ...] = ()
     # Stage 6 — conversation-scoped intelligence (not durable memory).
     conversational_state: Any | None = None
@@ -246,6 +248,9 @@ class ContextSnapshot:
                 else None
             ),
             "relevant_knowledge": model_dicts(self.relevant_knowledge),
+            "relevant_personal_knowledge": model_dicts(
+                self.relevant_personal_knowledge
+            ),
             "assembly_sources": list(self.assembly_sources),
             "conversational_state": (
                 self.conversational_state.to_dict()

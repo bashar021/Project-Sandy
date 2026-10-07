@@ -17,6 +17,7 @@ from src.sandy.cognition.context.conversation_intelligence import (
     ConversationIntelligenceService,
 )
 from src.sandy.cognition.context.world import WorldStore
+from src.sandy.cognition.knowledge_graph import PersonalKnowledgeGraph
 from src.sandy.self.goals.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.core.identity.identity import SandyIdentity, load_or_create_identity
 from src.sandy.interfaces.cli.interaction import InteractionService, InterfaceService
@@ -306,6 +307,8 @@ def create_kernel(
     )
 
     world = WorldStore(state)
+    knowledge_graph = PersonalKnowledgeGraph(state, world)
+    knowledge_graph.initialize()
     context = ContextService(
         world=world,
         identity=identity,
@@ -334,6 +337,7 @@ def create_kernel(
         knowledge_store=knowledge,
         memory_grounding=memory_grounding,
         knowledge_grounding=knowledge_grounding,
+        knowledge_graph=knowledge_graph,
         conversation_intelligence=conversation_intelligence,
         limits=ContextAssemblyLimits(
             max_recent_conversation=config.conversation_context_window,
@@ -366,8 +370,9 @@ def create_kernel(
     )
     conversation.intelligence = intelligence
     conversation.learning = learning
+    conversation.knowledge_graph = knowledge_graph
 
-    return SandyKernel(
+    kernel = SandyKernel(
         config=config,
         identity=identity,
         state=state,
@@ -390,6 +395,9 @@ def create_kernel(
         persistence=persistence,
         intelligence=intelligence,
     )
+    # Exposed for inspection and tests; WorldStore remains the entity authority.
+    kernel.knowledge_graph = knowledge_graph
+    return kernel
 
 
 def main() -> None:

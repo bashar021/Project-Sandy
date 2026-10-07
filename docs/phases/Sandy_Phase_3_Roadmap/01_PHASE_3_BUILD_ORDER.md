@@ -10,12 +10,19 @@ lifecycle contracts.
 ## Implementation status
 
 Stage 0 and Stage 1 are complete. Stage 1 added the memory metadata contract
-and schema version 3 migration without removing or rewriting Phase 2 records.
+without removing or rewriting Phase 2 records; later additive Phase 3 work has
+advanced the schema to version 5.
 Stages 2, 3, and 4 are complete: supported conversational proposals require
 confirmation; hybrid local semantic retrieval,
 sensitivity filtering, lifecycle operations, conflict tracking, temporal
 recall, consolidation, and safe provenance explanations are implemented and
 tested. See `04_PHASE_3_IMPLEMENTATION_GAP_AUDIT.md`.
+
+Stages 5 and 6 are complete. The graph uses `WorldStore` as its sole canonical
+entity/relationship authority, adds aliases and relationship evidence through
+an additive schema-5 migration, and provides bounded facts to the existing
+ContextAssembler and ReasoningEngine. It does not create a second orchestration
+or authority path.
 
 ## Stage 0 — Freeze the inherited baseline
 

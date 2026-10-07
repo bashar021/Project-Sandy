@@ -78,6 +78,7 @@ EVIDENCE_SOURCE_TYPES = frozenset(
         "goal",
         "value",
         "motivation",
+        "personal_knowledge_graph",
     }
 )
 
@@ -892,7 +893,6 @@ class ReasoningEngine:
             "goal",
             "general",
             "person",
-            "capability",
         }:
             return self._build_result(
                 request=request,
@@ -1052,6 +1052,33 @@ class ReasoningEngine:
 
         if focus == "person":
             subject = self._person_subject(request.question)
+            graph_facts = list(
+                getattr(snapshot, "relevant_personal_knowledge", []) or []
+            )
+            if graph_facts:
+                fact = graph_facts[0]
+                text = str(getattr(fact, "content", "") or "")
+                if text:
+                    return self._build_result(
+                        request=request,
+                        status="completed",
+                        conclusion=text,
+                        confidence=min(1.0, float(getattr(fact, "confidence", 1.0))),
+                        assumptions=[],
+                        evidence=[
+                            ReasoningEvidence(
+                                source_type="personal_knowledge_graph",
+                                source_id=str(getattr(fact, "entity_id", "graph")),
+                                field="relationship",
+                                fact=text,
+                            )
+                        ],
+                        uncertainties=[],
+                        contradictions=contradictions,
+                        missing_information=[],
+                        decision_factors=["Confirmed personal graph evidence"],
+                        completed_at=completed_at,
+                    )
             people = list(snapshot.relevant_people or [])
             matched_people = [
                 person

@@ -16,7 +16,7 @@ from src.sandy.core.configuration import SandyConfig
 from src.sandy.infrastructure.persistence.state import SandyState
 
 
-REQUIRED_SCHEMA_VERSION = 4
+REQUIRED_SCHEMA_VERSION = 5
 SANDY_SOFTWARE_VERSION = "0.1.0"
 LOCAL_NODE_ID = "node-local"
 LOCAL_NODE_TYPE = "local-machine"
@@ -32,6 +32,8 @@ CORE_DOMAIN_TABLES = frozenset(
         "conversation_messages",
         "world_entities",
         "world_relationships",
+        "personal_entity_aliases",
+        "personal_relationship_metadata",
         "reasoning_records",
         "goals",
         "values_catalog",
@@ -488,6 +490,7 @@ class PersistenceService:
             (2, "memory_relevance_and_correction", self._migration_002_memory_correction),
             (3, "phase3_memory_contracts", self._migration_003_memory_contracts),
             (4, "phase3_memory_lifecycle_conflicts", self._migration_004_memory_conflicts),
+            (5, "phase3_personal_knowledge_graph", self._migration_005_personal_knowledge_graph),
         ]
 
     def _ensure_infrastructure_schema(self) -> None:
@@ -648,6 +651,39 @@ class PersistenceService:
                 resolved_at TEXT
             )
             """
+        )
+
+    def _migration_005_personal_knowledge_graph(self, tx: Any) -> None:
+        """Add aliases and relationship evidence for the Phase 3 personal graph."""
+        tx.execute(
+            """
+            CREATE TABLE IF NOT EXISTS personal_entity_aliases (
+                alias TEXT NOT NULL,
+                normalized_alias TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (normalized_alias, entity_id)
+            )
+            """
+        )
+        tx.execute(
+            """
+            CREATE TABLE IF NOT EXISTS personal_relationship_metadata (
+                relationship_id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                memory_id TEXT,
+                valid_from TEXT,
+                valid_to TEXT,
+                inferred INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_personal_aliases_normalized "
+            "ON personal_entity_aliases (normalized_alias)"
         )
         tx.execute(
             """

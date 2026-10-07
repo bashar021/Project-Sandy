@@ -15,6 +15,10 @@ from src.sandy.cognition.context.files import FileProviderRouter, FileService, L
 from src.sandy.cognition.context.temporal import TemporalContextAdapter
 from src.sandy.cognition.context.spatial import SpatialContextAdapter
 from src.sandy.cognition.context.digital import DigitalContextAdapter, MacOSDigitalProvider
+from src.sandy.cognition.context.visual import VisionProviderRouter, VisualObservationService
+from src.sandy.cognition.context.audio import AudioObservationService, AudioProviderRouter
+from src.sandy.cognition.context.physical import PhysicalObservationService
+from src.sandy.cognition.context.fusion import FusionService
 from src.sandy.cognition.context.conversation import ConversationStore
 from src.sandy.cognition.context.conversation_service import ConversationService
 from src.sandy.cognition.context.assembly import ContextAssembler, ContextAssemblyLimits
@@ -85,6 +89,10 @@ class SandyKernel:
         spatial: SpatialContextAdapter,
         digital: DigitalContextAdapter,
         digital_provider: MacOSDigitalProvider,
+        visual: VisualObservationService,
+        audio: AudioObservationService,
+        physical: PhysicalObservationService,
+        fusion: FusionService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -136,6 +144,10 @@ class SandyKernel:
         self.spatial = spatial
         self.digital = digital
         self.digital_provider = digital_provider
+        self.visual = visual
+        self.audio = audio
+        self.physical = physical
+        self.fusion = fusion
         self._started = False
         self._shutdown_done = False
 
@@ -356,6 +368,10 @@ def create_kernel(
     spatial = SpatialContextAdapter(context_domains)
     digital = DigitalContextAdapter(context_domains)
     digital_provider = MacOSDigitalProvider()
+    visual = VisualObservationService(VisionProviderRouter(), context_domains)
+    audio = AudioObservationService(AudioProviderRouter(), context_domains)
+    physical = PhysicalObservationService(context_domains)
+    fusion = FusionService()
     context_observations.register_source(
         source_id="filesystem", source_kind="filesystem", scope=identity.identity_id
     )
@@ -455,6 +471,10 @@ def create_kernel(
         spatial=spatial,
         digital=digital,
         digital_provider=digital_provider,
+        visual=visual,
+        audio=audio,
+        physical=physical,
+        fusion=fusion,
     )
     # Exposed for inspection and tests; WorldStore remains the entity authority.
     kernel.knowledge_graph = knowledge_graph

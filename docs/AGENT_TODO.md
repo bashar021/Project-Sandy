@@ -36,3 +36,18 @@ duplicate authority.
 | Real account integrations | Provider-specific integration phase | Future | Requires explicit OAuth/provider configuration; credentials must never enter Context State. |
 | Live service degradation/recovery matrix | Phase 4 live-provider gate | External acceptance pending | Requires real integrated services to fail, recover, and be restarted. |
 | Cross-device presence and identity correlation | Future fusion phase | Deferred | Intentionally outside the bounded Digital Environment contract. |
+
+## Screen-capability items outside the current Phase 4 implementation slice
+
+The following screen requirements remain tracked, but are not silently marked
+complete by the provider boundary alone:
+
+| Item | Owner | Status | Reason |
+| --- | --- | --- | --- |
+| Live macOS permission denial and post-start revocation acceptance | Phase 4 live-provider gate | External acceptance pending | Requires changing Screen Recording permissions on the host. |
+| Real multi-display and current-window acceptance | Phase 4 live-provider gate | External acceptance pending | Requires an actual multi-display/window environment. |
+| Vision/OCR provider chain from ScreenshotArtifact to observation | Phase 4 perception integration | Pending provider selection | Requires a real vision/OCR provider; no fabricated image interpretation is allowed. |
+| Artifact-to-fusion explanation across calendar, digital, and screen evidence | Phase 4 Stage 10 Fusion | Pending | The capture provider must not infer attendance or semantic activity by itself. |
+| Advanced screenshot-derived situation inference | Future Fusion/Intelligence work | Deferred | Screen text and vision output remain untrusted evidence and cannot create execution authority. |
+| Real VisionProvider integration and live image acceptance | Phase 4 perception gate | External acceptance pending | Requires a selected real vision provider and real image/screenshot evidence; the core boundary intentionally contains no mock provider. |
+| Real microphone/audio and speech providers with live acceptance | Phase 4 perception gate | External acceptance pending | Requires microphone permission and a selected real speech provider; the boundary intentionally contains no mock audio or transcription provider. |

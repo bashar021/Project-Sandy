@@ -8,6 +8,7 @@ commands or write outside the service-controlled artifact directory.
 from __future__ import annotations
 
 import shutil
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -20,6 +21,14 @@ class ScreenCaptureError(RuntimeError):
     pass
 
 
+class ScreenProviderStatus:
+    AVAILABLE = "available"
+    UNAVAILABLE = "unavailable"
+    PERMISSION_DENIED = "permission_denied"
+    PERMISSION_REVOKED = "permission_revoked"
+    FAILED = "failed"
+
+
 @dataclass(frozen=True)
 class ScreenCaptureRequest:
     target: str = "all"
@@ -27,6 +36,8 @@ class ScreenCaptureRequest:
     window_id: int | None = None
 
     def __post_init__(self) -> None:
+        if self.target == "current_window":
+            object.__setattr__(self, "target", "window")
         if self.target not in {"all", "display", "window"}:
             raise ScreenCaptureError("target must be all, display, or window")
         if self.target == "display" and (self.display is None or self.display < 1):
@@ -42,6 +53,25 @@ class ScreenArtifact:
     provider_id: str
     target: str
     captured_at: str
+    mime_type: str = "image/png"
+    width: int | None = None
+    height: int | None = None
+    provenance: dict[str, str] | None = None
+
+
+def validate_png(path: Path) -> tuple[int, int]:
+    """Validate a PNG artifact and return dimensions; reject partial output."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(24)
+    except OSError as exc:
+        raise ScreenCaptureError("screenshot artifact cannot be read") from exc
+    if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        raise ScreenCaptureError("screenshot artifact is not a valid PNG")
+    width, height = struct.unpack(">II", header[16:24])
+    if width == 0 or height == 0:
+        raise ScreenCaptureError("screenshot artifact has invalid dimensions")
+    return width, height
 
 
 class ScreenProvider(Protocol):
@@ -62,7 +92,7 @@ class ScreenCaptureService:
 
     def capture(self, request: ScreenCaptureRequest, *, captured_at: str) -> ScreenArtifact:
         status = self.provider.permission_status()
-        if status != "available":
+        if status != ScreenProviderStatus.AVAILABLE:
             raise ScreenCaptureError(f"screen capture unavailable: permission status is {status}")
         artifact_path = (self.artifact_dir / f"screen-{uuid4().hex}.png").resolve()
         try:
@@ -70,9 +100,14 @@ class ScreenCaptureService:
         except ValueError as exc:  # defensive invariant
             raise ScreenCaptureError("artifact path escaped the capture directory") from exc
         self.provider.capture(request, artifact_path)
-        if not artifact_path.is_file():
-            raise ScreenCaptureError("screen provider did not produce an artifact")
-        return ScreenArtifact(uuid4().hex, artifact_path, self.provider.provider_id, request.target, captured_at)
+        if not artifact_path.is_file() or artifact_path.stat().st_size == 0:
+            raise ScreenCaptureError("screen provider did not produce a complete artifact")
+        width, height = validate_png(artifact_path)
+        return ScreenArtifact(
+            uuid4().hex, artifact_path, self.provider.provider_id, request.target,
+            captured_at, width=width, height=height,
+            provenance={"provider": self.provider.provider_id, "capture_type": request.target},
+        )
 
 
 class MacOSScreenProvider:
@@ -82,8 +117,8 @@ class MacOSScreenProvider:
 
     def permission_status(self) -> str:
         if sys.platform != "darwin" or shutil.which("screencapture") is None:
-            return "unavailable"
-        return "available"
+            return ScreenProviderStatus.UNAVAILABLE
+        return ScreenProviderStatus.AVAILABLE
 
     def capture(self, request: ScreenCaptureRequest, output_path: Path) -> None:
         if self.permission_status() != "available":
@@ -101,4 +136,6 @@ class MacOSScreenProvider:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ScreenCaptureError("macOS screen capture failed") from exc
         if completed.returncode != 0:
-            raise ScreenCaptureError("macOS screen capture failed; permission may be denied")
+            diagnostic = (completed.stderr or completed.stdout or "").lower()
+            status = ScreenProviderStatus.PERMISSION_DENIED if "permission" in diagnostic or "denied" in diagnostic else ScreenProviderStatus.FAILED
+            raise ScreenCaptureError(f"macOS screen capture failed: {status}")

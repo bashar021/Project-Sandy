@@ -36,8 +36,12 @@ from .observations import (
 from .domains import ContextDomain, ContextDomainService, DomainObservation
 from .filesystem import FilesystemObservationError, FilesystemRoot, ReadOnlyFilesystemProvider
 from .calendar import CalendarAccount, CalendarEvent, CalendarPort, CalendarProviderRouter, CalendarService, IcsCalendarProvider
-from .screen import MacOSScreenProvider, ScreenArtifact, ScreenCaptureError, ScreenCaptureRequest, ScreenCaptureService, ScreenProvider
+from .screen import MacOSScreenProvider, ScreenArtifact, ScreenCaptureError, ScreenCaptureRequest, ScreenCaptureService, ScreenProvider, ScreenProviderStatus, validate_png
 from .files import FileMetadata, FileOperationError, FileProvider, FileProviderRouter, FileRef, FileService, LocalFileProvider
 from .temporal import EventState, EvidenceFreshness, SystemClock, TemporalContext, TemporalContextAdapter
 from .spatial import LocationObservation, LocationProvider, LocationProviderStatus, LocationState, SpatialContext, SpatialContextAdapter, SpatialError
 from .digital import DigitalContextAdapter, DigitalError, DigitalFreshness, DigitalLifecycle, DigitalObservation, DigitalProvider, DigitalState, MacOSDigitalProvider
+from .visual import VisualError, VisualFinding, VisualInput, VisualInterpretation, VisualObservation, VisualObservationService, VisionProvider, VisionProviderRouter
+from .audio import AudioArtifact, AudioError, AudioLifecycle, AudioObservationService, AudioProviderRouter, AudioSourceProvider, SpeakerCandidate, SpeechInterpretation, SpeechProvider, TranscriptionObservation
+from .physical import PhysicalError, PhysicalFreshness, PhysicalObservation, PhysicalObservationProvider, PhysicalObservationService, PhysicalState, PhysicalType
+from .fusion import FusionResult, FusionService

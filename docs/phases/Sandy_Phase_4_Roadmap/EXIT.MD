@@ -42,9 +42,23 @@ Implemented and regression-verified:
   real macOS provider boundary and safe unavailable/unknown behavior;
 - centralized Digital Environment freshness and lifecycle states, structured
   source-device/activity data, and safe permission/error classification;
+- screen artifact hardening with explicit provider statuses, target metadata,
+  controlled artifact provenance, PNG validation, dimensions, and rejection of
+  empty or corrupt captures;
+- provider-neutral visual observation boundary with image/UI/document/table/
+  diagram-compatible findings, confidence, ambiguity, unsupported states,
+  separate capture/interpretation timestamps, artifact provenance, and no
+  invented-value contract;
+- provider-neutral audio/speech boundary with separate audio artifacts and
+  transcription observations, timestamps, confidence, speaker candidates,
+  ambient-speech uncertainty, lifecycle states, provenance, and no invented
+  transcript contract;
+- deterministic Fusion Service with freshness filtering, corroboration,
+  conflict visibility, supporting/conflicting observation IDs, no-evidence/no-
+  claim behavior, and scope isolation;
 - ContextSnapshot projection through the existing kernel/context path;
 - construction-time and runtime initialization safety;
-- full repository regression: `818 passed, 4 skipped`.
+- full repository regression: `831 passed, 4 skipped`.
 
 Not yet implemented by this change:
 

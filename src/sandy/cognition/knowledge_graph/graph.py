@@ -19,6 +19,12 @@ _HISTORICAL_PROJECT_MEMORY = re.compile(
     r"(?P<project>Project\s+[^.!?]+)[.!?]?$",
     re.I,
 )
+_HISTORICAL_TIMELINE_MEMORY = re.compile(
+    r"^(?P<name>[^.!?]+?)\s+previously\s+worked\s+with\s+you\s+on\s+"
+    r"(?P<project>Project\s+[^.!?]+?)\s+after\s+leaving\s+"
+    r"(?P<organization>[^.!?]+)[.!?]?$",
+    re.I,
+)
 
 
 def _normal(value: str) -> str:
@@ -81,6 +87,7 @@ class PersonalKnowledgeGraph:
                 memory_id TEXT,
                 valid_from TEXT,
                 valid_to TEXT,
+                qualifier TEXT,
                 inferred INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (relationship_id) REFERENCES world_relationships(relationship_id) ON DELETE CASCADE
             )
@@ -185,6 +192,7 @@ class PersonalKnowledgeGraph:
         confidence: float = 1.0,
         memory_id: str | None = None,
         valid_from: str | None = None,
+        qualifier: str | None = None,
     ) -> WorldRelationship:
         if not 0.0 <= confidence <= 1.0:
             raise ValueError("confidence must be between 0.0 and 1.0")
@@ -204,14 +212,14 @@ class PersonalKnowledgeGraph:
         self.state.execute(
             """
             INSERT INTO personal_relationship_metadata (
-                relationship_id, source, confidence, memory_id, valid_from, valid_to, inferred
-            ) VALUES (?, ?, ?, ?, ?, NULL, 0)
+                relationship_id, source, confidence, memory_id, valid_from, valid_to, qualifier, inferred
+            ) VALUES (?, ?, ?, ?, ?, NULL, ?, 0)
             ON CONFLICT(relationship_id) DO UPDATE SET
                 source=excluded.source, confidence=excluded.confidence,
                 memory_id=excluded.memory_id, valid_from=excluded.valid_from,
-                valid_to=NULL, inferred=0
+                valid_to=NULL, qualifier=COALESCE(excluded.qualifier, qualifier), inferred=0
             """,
-            (relationship.relationship_id, source, confidence, memory_id, valid_from or _now()),
+            (relationship.relationship_id, source, confidence, memory_id, valid_from or _now(), qualifier),
         )
         return relationship
 
@@ -228,6 +236,25 @@ class PersonalKnowledgeGraph:
                 USER_ENTITY_ID, "works_on", entity.entity_id, memory_id=memory.memory_id
             )
             return [self._fact(entity, relationship, memory.memory_id)]
+        timeline = _HISTORICAL_TIMELINE_MEMORY.match(content)
+        if timeline:
+            person_name = timeline.group("name").strip()
+            project_name = timeline.group("project").strip()
+            organization_name = timeline.group("organization").strip()
+            person = self.ensure_entity(
+                "person", person_name, aliases=(person_name.split()[0],), source="explicit"
+            )
+            project_entity = self.ensure_entity(
+                "project", project_name, source="explicit", temporal_class="historical"
+            )
+            relationship = self.add_relationship(
+                person.entity_id,
+                "worked_on",
+                project_entity.entity_id,
+                memory_id=memory.memory_id,
+                qualifier=f"after leaving {organization_name}",
+            )
+            return [self._fact(person, relationship, memory.memory_id)]
         historical = _HISTORICAL_PROJECT_MEMORY.match(content)
         if historical:
             person_name = historical.group("name").strip()
@@ -276,12 +303,23 @@ class PersonalKnowledgeGraph:
             facts.append(self._fact(person, rel, memory.memory_id))
         return facts
 
+    def _relationship_qualifier(self, relationship_id: str) -> str | None:
+        row = self.state.fetch_one(
+            "SELECT qualifier FROM personal_relationship_metadata WHERE relationship_id = ?",
+            (relationship_id,),
+        )
+        return str(row[0]) if row is not None and row[0] else None
+
     def _fact(self, person: WorldEntity, relationship: WorldRelationship, memory_id: str) -> GraphFact:
         target = self.world.require_entity(relationship.target_entity_id)
         label = relationship.relationship_type.replace("_", " ")
         return GraphFact(
             entity_id=person.entity_id,
-            content=f"{person.name} {label} {target.name}.",
+            content=(
+                f"{person.name} {label} {target.name}"
+                + (f" ({self._relationship_qualifier(relationship.relationship_id)})" if self._relationship_qualifier(relationship.relationship_id) else "")
+                + "."
+            ),
             source="confirmed_memory",
             confidence=1.0,
             memory_id=memory_id,
@@ -316,7 +354,10 @@ class PersonalKnowledgeGraph:
             elif relation.relationship_type == "works_on":
                 current_projects.append(target.name)
             elif relation.relationship_type == "worked_on":
-                previous_projects.append(target.name)
+                qualifier = self._relationship_qualifier(relation.relationship_id)
+                previous_projects.append(
+                    f"{target.name} {qualifier}" if qualifier else target.name
+                )
         if not labels and not organization and not current_projects and not previous_projects:
             return None
         description = ", ".join(labels)

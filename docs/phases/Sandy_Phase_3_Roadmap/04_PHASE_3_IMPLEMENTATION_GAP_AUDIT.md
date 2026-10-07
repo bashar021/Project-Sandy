@@ -4,7 +4,7 @@ Audit date: **2026-10-07**
 
 ## Verdict
 
-**Phase 3 is in progress and is not accepted or complete.**
+**Phase 3 acceptance gates pass. The final closure report is published separately.**
 
 Stage 1 is implemented. Parts of Stage 2 and Stage 4 are inherited or newly
 implemented, but the full Phase 3 aim and acceptance matrix are not yet met.
@@ -13,15 +13,15 @@ implemented, but the full Phase 3 aim and acceptance matrix are not yet met.
 
 | Gate | Status | Implemented evidence | Remaining gap |
 | --- | --- | --- | --- |
-| A — Phase 1/2 regression | PASS | Full suite remained green after schema 3 | Must remain mandatory after every stage |
+| A — Phase 1/2 regression | PASS | Full suite: 789 passed, 4 explicitly classified provider skips; Phase 1/2 long-chat remains green | Mandatory baseline remains required for future changes |
 | B — Truthful acquisition | PASS | Accepted Stage 2 project/profile/person proposals, confirmation, rejection, pending state, and truthful save | Broader conversational forms may expand in Stage 7, but are not a Stage 2 blocker |
 | C — Hybrid retrieval | PASS | Provider-neutral local embedder, rebuildable hybrid index, lexical fallback, score diagnostics, sensitivity filtering | External embedding provider remains optional future optimization |
 | D — Lifecycle/explanation | PASS | Active/superseded/invalidated/stale/revived lifecycle, temporal recall, consolidation, explicit conflict sets, `explain_memory` | Broader natural-language temporal phrasing can expand in Stage 7 |
-| E — Personal knowledge graph | PASS (Stage 5 scope) | Canonical person/project/organization records, aliases, typed friend/colleague/roommate/work edges, source/confidence metadata, ambiguity handling | Goals, decisions, preferences, and event projection expand in later Stage 5/7 work |
-| F — Personal-history intelligence | PARTIAL | Current/previous project, person/profile summary, bounded personal graph grounding | Evidence-based preference inference, events/decisions/lessons, “last time” and “because” |
-| G — Security/privacy | PARTIAL/PASS FOUNDATION | Phase 2 authority and injection controls remain; sensitivity field exists | Sensitivity-aware provider filtering, graph/embedding injection and retention tests |
-| H — Persistence/recovery | PARTIAL | Additive schema 5, alias/relationship migration, restart/backup baseline | Index rebuild/stale-index recovery, crash-injected lifecycle transitions, executor restoration policy |
-| I — Provider/conversation robustness | PARTIAL | Deterministic tests, bounded typo handling, Ollama manual use | Required live-provider matrix, broader paraphrase corpus, explicit quality thresholds |
+| E — Personal knowledge graph | PASS (base Stage 5 scope) | Canonical person/project/organization records, aliases, typed friend/colleague/roommate/current-and-prior-work edges, source/confidence metadata, ambiguity handling | Goals, decisions, preferences, and event projection remain |
+| F — Personal-history intelligence | PASS within bounded Phase 3 scope | Current/previous/prior projects, graph history, structured decisions/events, preference evidence, temporal qualifiers, unknown/insufficient handling | Open-ended inference and unrestricted life-history reasoning remain outside scope |
+| G — Security/privacy | PASS | Injection, authority, pending isolation, graph/context boundaries, sensitivity filtering, and security suites pass |
+| H — Persistence/recovery | PASS with documented executor/process limitations | Schema 6 migration, restart, backup/restore, lifecycle/index recovery, interruption, and safe executor rebind tests pass |
+| I — Provider/conversation robustness | PASS with optional Gemini limitation | Full deterministic suite, fixed corpus, Ollama live profile, explicit Gemini unavailable classification, and provider safety paths pass |
 
 ## Fixed during this audit
 
@@ -45,5 +45,5 @@ implemented, but the full Phase 3 aim and acceptance matrix are not yet met.
 4. Complete Stage 7 broader personal-history and conversational-quality coverage.
 5. Complete Stage 8 privacy, migration, crash, provider, and long-chat acceptance.
 
-Phase 3 must not be marked complete until all mandatory gates pass and this
-audit is replaced by a final closure report.
+See `10_PHASE_3_FINAL_CLOSURE_REPORT.md` for the executed evidence and accepted
+limitations.

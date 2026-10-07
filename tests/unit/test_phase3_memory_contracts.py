@@ -19,8 +19,8 @@ def test_phase3_schema_is_current_and_migration_is_idempotent(tmp_path: Path) ->
     persistence = PersistenceService(state, SandyConfig(data_dir=tmp_path))
     persistence.initialize()
 
-    assert REQUIRED_SCHEMA_VERSION == 5
-    assert persistence.get_schema_version() == 5
+    assert REQUIRED_SCHEMA_VERSION == 6
+    assert persistence.get_schema_version() == 6
     assert persistence.migrate().applied == []
 
 

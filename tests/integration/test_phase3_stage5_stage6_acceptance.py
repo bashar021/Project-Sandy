@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from src.sandy.cognition.orchestration import IntelligenceRequest
 from src.sandy.cognition.reasoning import ReasoningRequest
+from src.sandy.core.configuration import SandyConfig
+from src.sandy.core.kernel import create_kernel
+from src.sandy.providers.models import MockModel
 
 
 def _chat(kernel, conversation_id: str, text: str) -> str:
@@ -104,3 +107,51 @@ def test_historical_person_project_work_requires_confirmation_and_is_queryable(k
     )
     assert "Project Atlas" in second_proposal
     assert "should i save" in second_proposal.lower()
+
+
+def test_historical_relationship_timeline_correction_is_not_a_current_project(kernel):
+    kernel.start()
+    conversation_id = kernel.conversation.create_conversation().conversation_id
+    _chat(kernel, conversation_id, "Deepak Chauhan worked with me on Project OCR.")
+    _chat(kernel, conversation_id, "yes")
+
+    proposal = _chat(
+        kernel,
+        conversation_id,
+        "There is change Deepak Chauhan does not work previsouly on Project OCR with me we worked on Project OCR after leaving Carrum Company.",
+    )
+    assert "after leaving Carrum Company" in proposal
+    assert "should i save" in proposal.lower()
+    assert "current project" not in proposal.lower()
+    assert "saved" in _chat(kernel, conversation_id, "yes").lower()
+
+    answer = _chat(kernel, conversation_id, "Tell me about Deepak Chauhan.")
+    assert "Project OCR" in answer
+    assert "after leaving Carrum Company" in answer
+
+
+def test_relationship_timeline_survives_restart_without_creating_current_project(tmp_path):
+    data_dir = tmp_path / "timeline-restart"
+    config = SandyConfig(data_dir=data_dir)
+    first = create_kernel(config=config, model=MockModel())
+    first.start()
+    conversation_id = first.conversation.create_conversation().conversation_id
+    _chat(first, conversation_id, "Deepak Chauhan worked with me on Project OCR.")
+    _chat(first, conversation_id, "yes")
+    _chat(
+        first,
+        conversation_id,
+        "There is change Deepak Chauhan does not work previsouly on Project OCR with me we worked on Project OCR after leaving Carrum Company.",
+    )
+    _chat(first, conversation_id, "yes")
+    first.shutdown()
+
+    restarted = create_kernel(config=config, model=MockModel())
+    restarted.start()
+    next_conversation = restarted.conversation.create_conversation().conversation_id
+    answer = _chat(restarted, next_conversation, "Tell me about Deepak Chauhan.")
+    assert "Project OCR" in answer
+    assert "after leaving Carrum Company" in answer
+    assert "No current project" in _chat(
+        restarted, next_conversation, "What is my current project?"
+    )

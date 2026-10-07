@@ -16,7 +16,7 @@ from src.sandy.core.configuration import SandyConfig
 from src.sandy.infrastructure.persistence.state import SandyState
 
 
-REQUIRED_SCHEMA_VERSION = 5
+REQUIRED_SCHEMA_VERSION = 6
 SANDY_SOFTWARE_VERSION = "0.1.0"
 LOCAL_NODE_ID = "node-local"
 LOCAL_NODE_TYPE = "local-machine"
@@ -491,6 +491,7 @@ class PersistenceService:
             (3, "phase3_memory_contracts", self._migration_003_memory_contracts),
             (4, "phase3_memory_lifecycle_conflicts", self._migration_004_memory_conflicts),
             (5, "phase3_personal_knowledge_graph", self._migration_005_personal_knowledge_graph),
+            (6, "phase3_relationship_qualifiers", self._migration_006_relationship_qualifiers),
         ]
 
     def _ensure_infrastructure_schema(self) -> None:
@@ -691,6 +692,17 @@ class PersistenceService:
             ON memory_conflicts (status, created_at)
             """
         )
+
+    def _migration_006_relationship_qualifiers(self, tx: Any) -> None:
+        """Preserve user-confirmed temporal qualification of graph edges."""
+        rows = tx.fetch_all("PRAGMA table_info(personal_relationship_metadata)")
+        if not rows:
+            return
+        existing = {row[1] for row in rows}
+        if "qualifier" not in existing:
+            tx.execute(
+                "ALTER TABLE personal_relationship_metadata ADD COLUMN qualifier TEXT"
+            )
 
     # ------------------------------------------------------------------
     # Integrity / health

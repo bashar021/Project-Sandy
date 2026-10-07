@@ -78,6 +78,8 @@ EVIDENCE_SOURCE_TYPES = frozenset(
         "goal",
         "value",
         "motivation",
+        "decision",
+        "event",
         "personal_knowledge_graph",
     }
 )
@@ -846,6 +848,10 @@ class ReasoningEngine:
             return "value"
         if "priority" in lowered or "most important" in lowered:
             return "priority"
+        if "decision" in lowered or "decided" in lowered:
+            return "decision"
+        if "event" in lowered or "what happened" in lowered:
+            return "event"
         if "project" in lowered:
             return "project"
         if "task" in lowered:
@@ -1047,6 +1053,86 @@ class ReasoningEngine:
                 decision_factors=[
                     "Memory/knowledge/model text never grant capability or approval"
                 ],
+                completed_at=completed_at,
+            )
+
+        if focus == "decision":
+            decisions = list(getattr(snapshot, "open_decisions", []) or [])
+            if not decisions:
+                return self._build_result(
+                    request=request,
+                    status="needs_information",
+                    conclusion="No recorded decision is available for that question.",
+                    confidence=self.needs_info_confidence,
+                    assumptions=[],
+                    evidence=[],
+                    uncertainties=["No decision record is grounded in context"],
+                    contradictions=contradictions,
+                    missing_information=["Relevant decision record"],
+                    decision_factors=["Do not invent decision history"],
+                    completed_at=completed_at,
+                )
+            facts = []
+            evidence = []
+            for decision in decisions[:5]:
+                question = str(getattr(decision, "question", "")).strip()
+                rationale = str(getattr(decision, "rationale", "")).strip()
+                if not question:
+                    continue
+                facts.append(
+                    f"{question}"
+                    + (f" Rationale: {rationale}" if rationale else "")
+                )
+                evidence.append(
+                    ReasoningEvidence(
+                        source_type="decision",
+                        source_id=str(getattr(decision, "decision_id", "decision")),
+                        field="question",
+                        fact=question,
+                    )
+                )
+            return self._build_result(
+                request=request,
+                status="completed" if facts else "needs_information",
+                conclusion=(
+                    "Recorded decisions: " + "; ".join(facts)
+                    if facts else "No recorded decision is available for that question."
+                ),
+                confidence=0.8 if facts else self.needs_info_confidence,
+                assumptions=["Decision history is reported from structured records"] if facts else [],
+                evidence=evidence,
+                uncertainties=[] if facts else ["No usable decision record is grounded in context"],
+                contradictions=contradictions,
+                missing_information=[] if facts else ["Relevant decision record"],
+                decision_factors=["Use structured decision evidence"],
+                completed_at=completed_at,
+            )
+
+        if focus == "event":
+            events = list(getattr(snapshot, "recent_events", []) or [])
+            if not events:
+                return self._build_result(
+                    request=request,
+                    status="needs_information",
+                    conclusion="No relevant recorded event is available.",
+                    confidence=self.needs_info_confidence,
+                    assumptions=[], evidence=[],
+                    uncertainties=["Event history is absent from context"],
+                    contradictions=contradictions,
+                    missing_information=["Relevant event record"],
+                    decision_factors=["Do not invent event history"],
+                    completed_at=completed_at,
+                )
+            evidence = [self._entity_evidence(event) for event in events[:5]]
+            names = "; ".join(event.name for event in events[:5])
+            return self._build_result(
+                request=request,
+                status="completed",
+                conclusion=f"Recorded events: {names}.",
+                confidence=0.8,
+                assumptions=["Event history is reported from structured records"],
+                evidence=evidence, uncertainties=[], contradictions=contradictions,
+                missing_information=[], decision_factors=["Use temporal event evidence"],
                 completed_at=completed_at,
             )
 

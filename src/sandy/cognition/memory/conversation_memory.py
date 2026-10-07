@@ -76,6 +76,14 @@ _PERSON_PROJECT_HISTORY_PATTERN = re.compile(
     r"(?:project\s+)?(?P<project>[A-Za-z0-9][\w .'-]{1,80}?)"
     r"(?:\s+(?:with\s+me|apart\s+from\b.*))?[.!?]?\s*$"
 )
+_PERSON_PROJECT_TIMELINE_PATTERN = re.compile(
+    r"(?i)^\s*(?:there\s+is\s+(?:a\s+)?change[:,]?\s*)?"
+    r"(?P<name>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})"
+    r"\s+(?:does\s+not\s+)?(?:work|worked)\s+(?:(?:previously|previsouly)\s+)?"
+    r"on\s+(?P<project>Project\s+[A-Za-z0-9 .'-]{1,80}?)\s+with\s+me\s*"
+    r"(?:we\s+)?worked\s+on\s+(?P=project)\s+after\s+"
+    r"(?:leaving|living)\s+(?P<organization>[A-Za-z][A-Za-z0-9 .'-]{1,80})[.!?]?\s*$"
+)
 _COLLEAGUE_NAME_PATTERN = re.compile(
     r"(?i)\bmy\s+colleague\s+(?:name\s+)?is\s+"
     r"(?P<name>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})"
@@ -241,6 +249,7 @@ def person_lookup_subject(text: str) -> str | None:
     if _PERSON_PROJECT_HISTORY_PATTERN.match(value):
         return None
     normalized = re.sub(r"(?i)\babput\b", "about", value)
+    normalized = re.sub(r"(?i)\bfirned\b", "friend", normalized)
     lowered = normalized.lower()
     if re.search(
         r"(?i)\bwho\s+are\s+you\b|\bwhat(?:'s|\s+is)\s+your\s+name\b|"
@@ -533,6 +542,23 @@ def extract_memory_proposal(text: str) -> MemoryProposal | None:
                 content=f"My current project is {project}.",
             )
 
+    match = _PERSON_PROJECT_TIMELINE_PATTERN.match(value)
+    if match:
+        name = _canonical_person_name(
+            re.sub(r"(?i)\s+does\s+not$", "", match.group("name")).strip()
+        )
+        project = _clean_value(match.group("project"))
+        organization = _clean_value(match.group("organization"))
+        if name and project and organization:
+            return MemoryProposal(
+                family=f"relationship_timeline:{name.casefold()}:{project.casefold()}",
+                value=f"{name}|{project}|{organization}",
+                content=(
+                    f"{name} previously worked with you on {project} after leaving "
+                    f"{organization}."
+                ),
+            )
+
     match = _NAME_PATTERN.search(value)
     if match:
         name = _clean_value(match.group("value"))
@@ -659,6 +685,9 @@ def _family_matches(family: str, content: str) -> bool:
     if family.startswith("person_project:"):
         _, name, project = family.split(":", 2)
         return name in lowered and project in lowered and "previously worked" in lowered
+    if family.startswith("relationship_timeline:"):
+        _, name, project = family.split(":", 2)
+        return name in lowered and project in lowered and "after leaving" in lowered
     return False
 
 

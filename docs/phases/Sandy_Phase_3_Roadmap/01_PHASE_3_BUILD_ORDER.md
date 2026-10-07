@@ -157,12 +157,17 @@ or authority path.
 - Use relevant history in conversation without over-sharing or fabricating.
 - Ask concise clarification questions when intent or entity resolution is truly
   ambiguous.
+- Qualify/correct historical relationships without silently rewriting their
+  original source evidence; unsupported relationship statements must not fall
+  through to an unrelated model answer.
 
 ### Exit gate
 
 - The same fact is retrieved across the accepted paraphrase and typo matrix.
 - Sandy does not repeatedly ask for confirmation after a fact is already saved.
 - Open-chat model phrasing cannot override deterministic truth and safety paths.
+- Temporal relationship corrections preserve audit history and never become a
+  current-project claim without an explicit current-project proposal.
 
 ## Stage 8 — Reliability, security, and provider hardening
 

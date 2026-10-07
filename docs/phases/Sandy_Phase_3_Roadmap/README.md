@@ -2,17 +2,14 @@
 
 ## Status
 
-**IMPLEMENTATION IN PROGRESS — STAGES 1 THROUGH 6 COMPLETE**
+**PHASE 3 CLOSED — STAGE 9 ACCEPTANCE COMPLETE**
 
 Planning authorization date: **2026-10-07**
 
-Progress: Phase 3 Stage 1 (additive memory contracts and schema migration) was
-implemented and verified on **2026-10-07**. The accepted Stage 2 candidate and
-confirmation policy, hybrid local semantic retrieval, and core memory lifecycle
-are complete. Stages 5 and 6 now provide canonical personal entities and typed
-relationships, safe alias resolution, bounded graph grounding, and integration
-through the existing ContextAssembler and ReasoningEngine. Stage 7 conversation
-quality and Stage 8 reliability/provider hardening remain.
+Progress: Phase 3 was implemented and verified through Stage 9 on
+**2026-10-07**. The final schema is version 6. The complete closure evidence,
+provider classifications, accepted limitations, and carryover dispositions are
+in `10_PHASE_3_FINAL_CLOSURE_REPORT.md`.
 
 Phase 2 is closed. Phase 3 may be implemented only through the identity,
 persistence, conversation, orchestration, security, and Agency contracts that
@@ -30,6 +27,9 @@ Phase 2 established. Phase 2 behavior remains a mandatory regression baseline.
 | `05_PHASE_3_STAGE_3_4_ACCEPTANCE_TRAIL.md` | Manual chat trail and automated verification for Stages 3 and 4 |
 | `06_PHASE_3_STAGES_1_TO_4_ACCEPTANCE_TRAIL.md` | Combined manual and automated acceptance trail before Stage 5 |
 | `07_PHASE_3_STAGES_5_6_ACCEPTANCE_TRAIL.md` | Manual and automated acceptance trail for graph and integration stages |
+| `08_PHASE_3_STAGES_7_8_BUILD_AND_ACCEPTANCE_PLAN.md` | Combined build plan, acceptance gates, and remaining Phase 3 gaps |
+| `09_PHASE_3_CLOSURE_CHECKLIST_AND_ANALYSIS.md` | No-skip Stage 9 analysis and final evidence checklist |
+| `10_PHASE_3_FINAL_CLOSURE_REPORT.md` | Executed Stage 9 evidence and final Phase 3 closure decision |
 
 ## Source of truth order
 

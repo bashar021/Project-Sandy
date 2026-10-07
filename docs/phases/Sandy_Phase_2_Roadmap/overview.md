@@ -1,5 +1,11 @@
 # Phase 2 — Intelligence & Context
 
+> **Status: COMPLETE — CLOSED AND ARCHIVED (2026-10-07).**
+>
+> Final evidence and accepted limitations are recorded in
+> `../phase-2/phase-2-completion.md`. Phase 3 planning is in
+> `../Sandy_Phase_3_Roadmap/`.
+
 ## Objective
 
 Transform Sandy from a persistent system with strong foundations into a system that can **intelligently use those foundations together during real interaction**.
@@ -78,7 +84,7 @@ The model is a **replaceable provider**, not Sandy itself.
 
 Memory, knowledge, reasoning, personality, goals, agency, and security remain separate authorities. The orchestrator coordinates them; it does not replace them.
 
-## Phase 2 end-state
+## Phase 2 end-state — achieved
 
 Sandy should be able to answer a question by understanding the current request, automatically retrieving relevant persistent information, assembling bounded context, reasoning over evidence, using a real model, and producing a grounded response.
 
@@ -88,4 +94,5 @@ For action requests, the path must remain:
 request → context → reasoning → capability → security → approval if required → action → outcome
 ```
 
-This is the architecture that should be closed at Phase 2.
+This is the architecture closed at Phase 2 and protected as the Phase 3
+regression baseline.

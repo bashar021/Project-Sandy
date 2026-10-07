@@ -1,5 +1,10 @@
 # Phase 2 — Final Gap Register
 
+Closure date: **2026-10-07**
+
+Status: **ARCHIVED — no Phase 2 blockers remain.** Phase 3 items are tracked in
+`../Sandy_Phase_3_Roadmap/02_PHASE_3_CARRYOVER_REGISTER.md`.
+
 Baseline before Stage 9 work: **645 passed, 2 skipped** (`pytest -q`).
 
 Classification key:
@@ -53,3 +58,7 @@ Classification key:
 Every gap above is exactly one of: **CLOSED**, **DOCUMENTED LIMITATION**, **PHASE 3**, **FUTURE**, or **BLOCKER**.
 
 No unexplained blockers remain for Phase 2 closure.
+
+This register is frozen as Phase 2 closure evidence. Any regression in a
+closed item is a defect; deferred work is governed by the Phase 3 carryover
+register.

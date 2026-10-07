@@ -2,6 +2,12 @@
 
 Audit date: final-state verification (identity + acceptance).
 
+Closure date: **2026-10-07**
+
+Status: **ARCHIVED — accepted with documented limitations and zero blockers.**
+All Phase 3 classifications are now normalized in
+`../Sandy_Phase_3_Roadmap/02_PHASE_3_CARRYOVER_REGISTER.md`.
+
 Baseline before this pass: **667 passed, 1 failed (restore size assert, intermittent), 2 skipped**.
 
 Classification:
@@ -54,6 +60,9 @@ Classification:
 ## Blockers
 
 **None remaining.**
+
+This register is frozen as historical closure evidence. It must not be used as
+an active Phase 3 backlog.
 
 ## Definition-of-done checklist
 

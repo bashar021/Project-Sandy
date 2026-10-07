@@ -152,6 +152,10 @@ Phase 1 is successful when Sandy can reliably:
 
 # Phase 2 — Identity & Continuity
 
+**Project status: COMPLETE — CLOSED AND ARCHIVED (2026-10-07).** The detailed
+implementation phase also closed the Intelligence & Context orchestration work.
+See `../phase-2/phase-2-completion.md` for the authoritative acceptance record.
+
 ## Objective
 
 Transform Sandy from a task-based assistant into a persistent entity.
@@ -213,6 +217,9 @@ Sandy should preserve identity, state, history, ongoing work, and relationship c
 ---
 
 # Phase 3 — Memory & Personal Knowledge
+
+**Project status: PLANNING APPROVED — IMPLEMENTATION NOT STARTED.** The active,
+gated implementation plan is maintained in `../Sandy_Phase_3_Roadmap/`.
 
 ## Objective
 

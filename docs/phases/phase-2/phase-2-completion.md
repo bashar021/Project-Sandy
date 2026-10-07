@@ -2,7 +2,17 @@
 
 ## Status
 
-**PHASE 2 HARDENED — PASS WITH DOCUMENTED LIMITATIONS**
+**PHASE 2 COMPLETE — CLOSED AND ARCHIVED**
+
+Closure date: **2026-10-07**
+
+Closure decision: accepted after automated regression, long-chat acceptance,
+isolated-data CLI trials, and real Ollama conversation testing.
+
+Phase 2 is no longer an active implementation phase. Its delivered behavior is
+the regression baseline for Phase 3. Remaining limitations are not hidden:
+they are either accepted operating limits, explicit Phase 3 carryovers, or
+future work outside Phase 3.
 
 Stages delivered: 1, 2A–2I, 3, 4, 5, 6–7, 8, **9 (final closure)**, plus **real-world behavior hardening** after Ollama/Gemma red-team.
 
@@ -54,15 +64,28 @@ echo) were traced and hardened without Phase 3 systems.
 Authority state was already correct (Identity/Agency unchanged). Hardening
 targets truthful conversation + evidence grounding.
 
-## Regression
+## Closure evidence
 
-Exact suite counts are recorded in `phase-2-real-world-behavior-audit.md` for
-this hardening pass (full pytest + focused RW suite + live Ollama spot checks).
+- Phase 1 + Phase 2 long conversational acceptance: **2 passed**.
+- Final full automated regression: **768 passed, 4 skipped, 0 failed**.
+- The skipped tests are optional live-provider checks; they are recorded as a
+  Phase 3 provider-validation carryover rather than being treated as hidden
+  Phase 2 evidence.
+- Manual isolated-data Ollama acceptance confirmed identity protection,
+  durable-memory confirmation, project supersession, profile recall,
+  person/friend recall, safe capability refusal, and controlled action flow.
+- Persistence, restart, backup/restore, security, and Agency regression suites
+  remained green.
 
-## Phase 3 boundary
+## Phase 3 handoff
 
-**HARD STOP.** Do not begin Phase 3 without explicit approval.
-No embeddings, RAG, graphs, autonomous agents, or unrestricted tool loops.
+Phase 3 planning was explicitly authorized on **2026-10-07**. Planning lives in
+`../Sandy_Phase_3_Roadmap/`.
+
+Phase 3 may add advanced memory and personal-knowledge intelligence through the
+existing Phase 2 boundaries. It must not replace the closed orchestration,
+identity, security, persistence, or Agency contracts without an explicit,
+migration-backed architectural decision.
 
 ## Final Phase 2 acceptance matrix
 
@@ -121,20 +144,23 @@ Model-facing system context includes an Identity-authority contract so providers
 (Gemma/Gemini/etc.) operate **as Sandy** without hardcoding Who-are-you replies.
 See `final-state-gap-register.md` FS01.
 
-## Phase 3 deferred
+## Carried into Phase 3
 
 - Embeddings / vector DB / semantic RAG
 - Memory consolidation / decay / revival
 - Knowledge graph / advanced personal knowledge intelligence
-- Autonomous agents / background autonomous action
-- Self-training / model routing
-- Distributed Agency / multi-host execution
+- Full contradiction reconciliation, temporal history, and memory explanation
+- Natural-language robustness for paraphrases, misspellings, and entity aliases
+- Automated live-provider acceptance profiles
+- Deprecation plan for the ContextService compatibility fallback
 
 ## Intentionally out of scope (Future)
 
 - Multi-user remote auth / swarm / cloud restore products
 - Capability map “6,255 features” expansion
 
-## Hard stop
+## Closure rule
 
-Phase 2 is closed. Do not begin Phase 3 from this stage without explicit instruction.
+Phase 2 is closed. New advanced-memory work belongs to Phase 3. A regression in
+an accepted Phase 1/2 behavior remains a defect and must not be relabeled as a
+Phase 3 feature.

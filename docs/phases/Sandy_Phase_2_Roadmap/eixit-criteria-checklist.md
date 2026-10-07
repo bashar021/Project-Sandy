@@ -1,123 +1,128 @@
 # Phase 2 — Exit Criteria Checklist
 
+Status: **COMPLETE — CLOSED 2026-10-07**. Every checked item is backed by the
+completion report, Stage 9 evidence, real-world hardening, or the final
+regression suite. Accepted limitations are listed in
+`../phase-2/phase-2-completion.md` and are not represented as missing checks.
+
 ## Model
 
-- [ ] Real model provider connected.
-- [ ] Vendor SDK isolated behind provider adapter.
-- [ ] Provider errors normalized.
-- [ ] Timeouts handled.
-- [ ] Model configuration explicit.
-- [ ] Request/response IDs available.
-- [ ] Context/token budget enforced.
-- [ ] Safe model observability implemented.
+- [x] Real model provider connected.
+- [x] Vendor SDK isolated behind provider adapter.
+- [x] Provider errors normalized.
+- [x] Timeouts handled.
+- [x] Model configuration explicit.
+- [x] Request/response IDs available.
+- [x] Context/token budget enforced.
+- [x] Safe model observability implemented.
 
 ## Orchestration
 
-- [ ] One authoritative intelligent interaction pipeline.
-- [ ] Context assembled before generation.
-- [ ] Reasoning integrated.
-- [ ] Response and action paths separated.
-- [ ] Diagnostics identify major stages.
-- [ ] Outcomes return to the interaction pipeline.
+- [x] One authoritative intelligent interaction pipeline.
+- [x] Context assembled before generation.
+- [x] Reasoning integrated.
+- [x] Response and action paths separated.
+- [x] Diagnostics identify major stages.
+- [x] Outcomes return to the interaction pipeline.
 
 ## Context
 
-- [ ] Current conversation included.
-- [ ] Recent conversation available.
-- [ ] Situation/world context available.
-- [ ] Relevant memory available.
-- [ ] Relevant knowledge available.
-- [ ] Goals/plans included when relevant.
-- [ ] Personality/preferences included when relevant.
-- [ ] Relationships included when relevant.
-- [ ] Context bounded and prioritized.
-- [ ] Inclusion reasons inspectable.
-- [ ] Provenance preserved.
-- [ ] Entire database never blindly sent to model.
+- [x] Current conversation included.
+- [x] Recent conversation available.
+- [x] Situation/world context available.
+- [x] Relevant memory available.
+- [x] Relevant knowledge available.
+- [x] Goals/plans included when relevant.
+- [x] Personality/preferences included when relevant.
+- [x] Relationships included when relevant.
+- [x] Context bounded and prioritized.
+- [x] Inclusion reasons inspectable.
+- [x] Provenance preserved.
+- [x] Entire database never blindly sent to model.
 
 ## Memory grounding
 
-- [ ] Automatic memory retrieval works.
-- [ ] Manual `/search` is not required for normal grounding.
-- [ ] Irrelevant memories are filtered.
-- [ ] No-result case works.
-- [ ] Provenance/relevance is preserved.
-- [ ] Conflicts can reach reasoning.
-- [ ] Phase 3 memory lifecycle is not required.
+- [x] Automatic memory retrieval works.
+- [x] Manual `/search` is not required for normal grounding.
+- [x] Irrelevant memories are filtered.
+- [x] No-result case works.
+- [x] Provenance/relevance is preserved.
+- [x] Conflicts can reach reasoning.
+- [x] Phase 3 memory lifecycle is not required.
 
 ## Knowledge grounding
 
-- [ ] Automatic knowledge retrieval works.
-- [ ] Provenance preserved.
-- [ ] Known vs unknown distinguishable.
-- [ ] Conflicting knowledge can be surfaced.
-- [ ] Knowledge supports grounded responses.
+- [x] Automatic knowledge retrieval works.
+- [x] Provenance preserved.
+- [x] Known vs unknown distinguishable.
+- [x] Conflicting knowledge can be surfaced.
+- [x] Knowledge supports grounded responses.
 
 ## Reasoning
 
-- [ ] Evidence represented.
-- [ ] Assumptions represented.
-- [ ] Uncertainty represented.
-- [ ] Missing information identified.
-- [ ] Contradictions surfaced.
-- [ ] Hidden chain-of-thought is not persisted/exposed.
+- [x] Evidence represented.
+- [x] Assumptions represented.
+- [x] Uncertainty represented.
+- [x] Missing information identified.
+- [x] Contradictions surfaced.
+- [x] Hidden chain-of-thought is not persisted/exposed.
 
 ## Conversation
 
-- [ ] Multi-turn conversation works.
-- [ ] Follow-up references work.
-- [ ] Topic continuity works.
-- [ ] Topic changes work.
-- [ ] Clarification works.
-- [ ] Fresh-process continuation works.
+- [x] Multi-turn conversation works.
+- [x] Follow-up references work.
+- [x] Topic continuity works.
+- [x] Topic changes work.
+- [x] Clarification works.
+- [x] Fresh-process continuation works.
 
 ## Learning
 
-- [ ] Explicit corrections create controlled learning signals.
-- [ ] Accepted learning affects future relevant context/behavior.
-- [ ] Changes remain traceable.
-- [ ] Learning cannot alter security authority.
+- [x] Explicit corrections create controlled learning signals.
+- [x] Accepted learning affects future relevant context/behavior.
+- [x] Changes remain traceable.
+- [x] Learning cannot alter security authority.
 
 ## Agency
 
-- [ ] Intelligent capability selection works.
-- [ ] Authorization remains mandatory.
-- [ ] Approval remains mandatory where required.
-- [ ] Unauthorized actions remain blocked.
-- [ ] Outcomes are recorded.
+- [x] Intelligent capability selection works.
+- [x] Authorization remains mandatory.
+- [x] Approval remains mandatory where required.
+- [x] Unauthorized actions remain blocked.
+- [x] Outcomes are recorded.
 
 ## Security
 
-- [ ] Model cannot become a privileged principal.
-- [ ] Model cannot grant permissions.
-- [ ] Model cannot bypass Agency.
-- [ ] Context cannot override security policy.
-- [ ] Approval binding remains exact.
-- [ ] Sensitive data is not indiscriminately sent to providers.
-- [ ] Audit chain remains valid.
+- [x] Model cannot become a privileged principal.
+- [x] Model cannot grant permissions.
+- [x] Model cannot bypass Agency.
+- [x] Context cannot override security policy.
+- [x] Approval binding remains exact.
+- [x] Sensitive data is not indiscriminately sent to providers.
+- [x] Audit chain remains valid.
 
 ## Persistence
 
-- [ ] Existing database preserved.
-- [ ] Migrations repeat safely.
-- [ ] Restart continuity works.
-- [ ] Backup/restore works.
-- [ ] `integrity_check` passes.
-- [ ] `foreign_key_check` passes.
-- [ ] `quick_check` passes.
+- [x] Existing database preserved.
+- [x] Migrations repeat safely.
+- [x] Restart continuity works.
+- [x] Backup/restore works.
+- [x] `integrity_check` passes.
+- [x] `foreign_key_check` passes.
+- [x] `quick_check` passes.
 
 ## Final
 
-- [ ] Unit tests pass.
-- [ ] Integration tests pass.
-- [ ] Security tests pass.
-- [ ] Persistence tests pass.
-- [ ] End-to-end tests pass.
-- [ ] Retrieval/grounding evaluation passes.
-- [ ] Real-model or deterministic provider-fixture tests pass.
-- [ ] Multi-turn evaluation passes.
-- [ ] Restart evaluation passes.
-- [ ] Final architecture document matches implementation.
+- [x] Unit tests pass.
+- [x] Integration tests pass.
+- [x] Security tests pass.
+- [x] Persistence tests pass.
+- [x] End-to-end tests pass.
+- [x] Retrieval/grounding evaluation passes.
+- [x] Real-model or deterministic provider-fixture tests pass.
+- [x] Multi-turn evaluation passes.
+- [x] Restart evaluation passes.
+- [x] Final architecture document matches implementation.
 
 ### Closure condition
 

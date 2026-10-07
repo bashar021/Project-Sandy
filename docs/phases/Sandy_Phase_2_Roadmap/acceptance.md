@@ -1,5 +1,10 @@
 # Phase 2 — Acceptance
 
+> **Result: ACCEPTED AND CLOSED (2026-10-07).** Final evidence, regression
+> counts, and limitations are recorded in `../phase-2/phase-2-completion.md`.
+> This document remains the archived acceptance contract and the Phase 3
+> regression baseline.
+
 ## Acceptance standard
 
 Phase 2 is accepted by demonstrated behavior and architecture, not merely by a test count.

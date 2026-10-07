@@ -6,6 +6,8 @@ from src.sandy.cognition.interaction import (
     StyleProfile,
     StyleSource,
     context_signal_from_snapshot,
+    TrustedSituationAdapter,
+    PreferenceLifecycleService,
 )
 
 
@@ -102,3 +104,44 @@ def test_stage3_snapshot_unknown_values_fail_closed() -> None:
     )
     assert signal.state is AttentionState.UNKNOWN
     assert signal.freshness is ContextFreshness.UNKNOWN
+
+
+def test_stage3_consumes_trusted_current_situation_claims() -> None:
+    class Claim:
+        subject = "meeting"
+        predicate = "meeting_state"
+        value = {"state": "active", "freshness": "fresh"}
+        status = "current"
+        supporting_observation_ids = ("calendar-1",)
+        conflict_observation_ids = ()
+
+    class Situation:
+        claims = (Claim(),)
+
+    signal = TrustedSituationAdapter().adapt(Situation())
+    assert signal.state is AttentionState.MEETING
+    assert signal.freshness is ContextFreshness.FRESH
+    assert signal.source_ids == ("calendar-1",)
+
+
+def test_stage4_preference_propose_confirm_correct_reset_and_precedence() -> None:
+    class Preferences:
+        verbosity = "medium"
+        response_style = "conversational"
+        formatting_preference = "structured"
+        source = "system"
+        def set_interaction_preference(self, **kwargs):
+            self.last = kwargs
+            return kwargs
+        def reset_interaction_preferences(self):
+            return {"reset": True}
+        def clear_interaction_preference(self, field):
+            return {"cleared": field}
+    service = PreferenceLifecycleService(Preferences())
+    proposal = service.propose("c1", "I prefer concise technical answers")
+    assert proposal is not None
+    assert service.confirm("c1", True)["verbosity"] == "concise"
+    assert service.correct(field="verbosity", value="detailed")["verbosity"] == "detailed"
+    assert service.reset("communication_style")["reset"] is True
+    resolved = service.resolve(current={"verbosity": "short"}, durable=Preferences(), inferred={"verbosity": "long"})
+    assert resolved["verbosity"] == "short"

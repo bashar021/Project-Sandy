@@ -4,10 +4,13 @@ from .contracts import (
     InteractionIntent,
     InteractionRequest,
     InteractionRequestError,
+    InteractionRoute,
+    RoutedOperation,
     ResponseMode,
     classify_interaction,
     normalize_interaction,
     select_response_mode,
+    route_interaction,
 )
 from .presentation import (
     AttentionState,
@@ -19,6 +22,7 @@ from .presentation import (
     StyleProposal,
     StyleSource,
     context_signal_from_snapshot,
+    TrustedSituationAdapter,
 )
 from .communication import (
     ActionHandoff,
@@ -38,6 +42,13 @@ from .communication import (
     prepare_phase6_handoff,
 )
 from .service import Phase5InteractionPlan, Phase5InteractionService
+from .working_session import WorkingCommunicationService, WorkingCommunicationSession, WorkingSessionStatus
+from .recipient import RecipientResolution, RecipientResolutionService, RecipientResolutionStatus
+from .grounding import CommunicationGroundingValidator, GroundedCommunicationComposer, GroundingContext, GroundingStatus, GroundingValidation
+from .preferences import PreferenceLifecycleService, PreferenceProposal
+from .summarization import ConversationSummarizer, ConversationSummary
+from .response_safety import FinalResponseSafetyValidator, ResponseSafetyResult
+from .voice_trust import VoiceIngressResult, VoiceInteractionBoundary, VoiceInteractionTrust, VoiceTranscript
 
 __all__ = [
     "InteractionIntent",
@@ -47,6 +58,9 @@ __all__ = [
     "classify_interaction",
     "normalize_interaction",
     "select_response_mode",
+    "InteractionRoute",
+    "RoutedOperation",
+    "route_interaction",
     "AttentionState",
     "ContextFreshness",
     "ContextSignal",
@@ -56,6 +70,7 @@ __all__ = [
     "StyleProposal",
     "StyleSource",
     "context_signal_from_snapshot",
+    "TrustedSituationAdapter",
     "ActionHandoff",
     "CommunicationAnalysis",
     "CommunicationDraft",
@@ -73,4 +88,25 @@ __all__ = [
     "prepare_phase6_handoff",
     "Phase5InteractionPlan",
     "Phase5InteractionService",
+    "WorkingCommunicationService",
+    "WorkingCommunicationSession",
+    "WorkingSessionStatus",
+    "RecipientResolution",
+    "RecipientResolutionService",
+    "RecipientResolutionStatus",
+    "CommunicationGroundingValidator",
+    "GroundedCommunicationComposer",
+    "GroundingContext",
+    "GroundingStatus",
+    "GroundingValidation",
+    "PreferenceLifecycleService",
+    "PreferenceProposal",
+    "ConversationSummarizer",
+    "ConversationSummary",
+    "FinalResponseSafetyValidator",
+    "ResponseSafetyResult",
+    "VoiceIngressResult",
+    "VoiceInteractionBoundary",
+    "VoiceInteractionTrust",
+    "VoiceTranscript",
 ]

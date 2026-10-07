@@ -9,6 +9,10 @@ from src.sandy.cognition.interaction import (
     create_draft,
     prepare_phase6_handoff,
     Phase5InteractionService,
+    WorkingCommunicationService,
+    GroundingContext,
+    GroundedCommunicationComposer,
+    CommunicationError,
 )
 
 
@@ -100,3 +104,69 @@ def test_phase5_facade_is_runtime_usable() -> None:
     prepared = service.prepare(request, body="A reviewable draft")
     assert prepared.external_effect is False
     assert prepared.draft.status is DraftStatus.DRAFTED
+
+
+def test_working_communication_session_revises_and_isolates(tmp_path) -> None:
+    from src.sandy.infrastructure.persistence.state import SandyState
+    state = SandyState(tmp_path / "sandy.db")
+    state.initialize()
+    service = WorkingCommunicationService(state)
+    service.initialize()
+    first = service.start(
+        "conversation-a", operation="reply", recipient={"display_name": "Deepak"},
+        channel="email", topic="Project Beta", draft="I will review it tomorrow.",
+    )
+    second = service.revise("conversation-a", draft="I will review it Friday.", topic="Project OCR")
+    assert second.draft_version == 2
+    assert second.topic == "Project OCR"
+    assert service.diff("conversation-a")
+    assert service.store.get("conversation-b") is None
+    assert first.session_id == second.session_id
+
+
+def test_draft_revision_diff_is_user_facing_and_not_internal_metadata(tmp_path) -> None:
+    from src.sandy.infrastructure.persistence.state import SandyState
+    state = SandyState(tmp_path / "diff.db")
+    state.initialize()
+    service = WorkingCommunicationService(state)
+    service.initialize()
+    service.start("c1", operation="reply", topic="Project Beta", draft="I will review it tomorrow.")
+    service.revise("c1", draft="I will review it Friday.", topic="Project OCR", revision_reason="user correction")
+    diff = service.diff("c1")
+    explanation = diff.explain()
+    assert "Topic: Project Beta → Project OCR" in explanation
+    assert "reasoning" not in explanation.lower()
+    assert "confidence" not in explanation.lower()
+
+
+def test_grounded_composer_preserves_intent_and_provenance() -> None:
+    draft = GroundedCommunicationComposer().compose(
+        GroundingContext(
+            user_intent="I will review the report tomorrow.",
+            supported_facts=("I will review the report tomorrow.",),
+            source_references=("user-turn-1",),
+            recipient={"display_name": "Deepak Chauhan"},
+            channel="email", tone="professional",
+        ),
+        body="I will review the report tomorrow.",
+        recipients=("Deepak Chauhan",),
+    )
+    assert draft.source_ids == ("user-turn-1",)
+    assert draft.unresolved == ()
+    assert draft.channel == "email"
+
+
+def test_grounded_composer_rejects_invented_completed_action_and_time() -> None:
+    context = GroundingContext(
+        user_intent="I will review the report tomorrow.",
+        supported_facts=("I will review the report tomorrow.",),
+        channel="email",
+    )
+    try:
+        GroundedCommunicationComposer().compose(
+            context, body="I have reviewed the report and will deliver it at 2 PM."
+        )
+    except CommunicationError as exc:
+        assert "grounding validation failed" in str(exc)
+    else:
+        raise AssertionError("unsupported material claim was accepted")

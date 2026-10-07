@@ -167,6 +167,64 @@ class PresentationResolver:
         )
 
 
+class TrustedSituationAdapter:
+    """Adapt Phase 4 CurrentSituationModel claims without recomputing them."""
+
+    _MEETING_KEYS = {"meeting_state", "calendar_state", "event_state"}
+    _FOCUS_KEYS = {"focus_state", "attention_state", "activity_state"}
+
+    def adapt(self, situation: Any | None) -> ContextSignal:
+        if situation is None:
+            return ContextSignal()
+        claims = getattr(situation, "claims", None)
+        if claims is None and isinstance(situation, Mapping):
+            claims = situation.get("claims", ())
+        meeting = None
+        focus = None
+        freshness = ContextFreshness.UNKNOWN
+        sources: list[str] = []
+        conflicts: list[str] = []
+        sensitive = False
+        for claim in claims or ():
+            data = claim if isinstance(claim, Mapping) else None
+            subject = str(getattr(claim, "subject", None) if data is None else data.get("subject", ""))
+            predicate = str(getattr(claim, "predicate", None) if data is None else data.get("predicate", ""))
+            value = getattr(claim, "value", None) if data is None else data.get("value")
+            status = str(getattr(claim, "status", "unknown") if data is None else data.get("status", "unknown"))
+            supporting = getattr(claim, "supporting_observation_ids", ()) if data is None else data.get("supporting_observation_ids", ())
+            conflict_ids = getattr(claim, "conflict_observation_ids", ()) if data is None else data.get("conflict_observation_ids", ())
+            conflicts.extend(str(item) for item in conflict_ids)
+            sources.extend(str(item) for item in supporting)
+            if isinstance(value, Mapping):
+                raw_freshness = str(value.get("freshness", "unknown")).lower()
+                if raw_freshness in ContextFreshness._value2member_map_:
+                    freshness = ContextFreshness(raw_freshness)
+                value = value.get("state", value.get("value", "unknown"))
+                sensitive = sensitive or bool(getattr(value, "sensitive", False))
+            if predicate in self._MEETING_KEYS or subject in self._MEETING_KEYS:
+                meeting = str(value).lower()
+            if predicate in self._FOCUS_KEYS or subject in self._FOCUS_KEYS:
+                focus = str(value).lower()
+            if status == "conflicted":
+                conflicts.append(f"{subject}:{predicate}")
+        state = AttentionState.UNKNOWN
+        if meeting == "active":
+            state = AttentionState.MEETING
+        elif focus in {"focused", "busy"}:
+            state = AttentionState.FOCUSED
+        elif focus == "available":
+            state = AttentionState.AVAILABLE
+        if conflicts:
+            freshness = ContextFreshness.UNKNOWN if freshness is ContextFreshness.UNKNOWN else freshness
+        return ContextSignal(
+            state=state,
+            freshness=freshness,
+            source_ids=tuple(dict.fromkeys(sources)),
+            sensitive=sensitive,
+            conflicts=tuple(dict.fromkeys(conflicts)),
+        )
+
+
 __all__ = [
     "AttentionState",
     "ContextFreshness",
@@ -177,4 +235,5 @@ __all__ = [
     "StyleProposal",
     "StyleSource",
     "context_signal_from_snapshot",
+    "TrustedSituationAdapter",
 ]

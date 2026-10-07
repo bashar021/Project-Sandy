@@ -47,6 +47,7 @@ from src.sandy.providers.models import (
     ModelProviderError,
     ModelTimeoutError,
 )
+from src.sandy.cognition.interaction import route_interaction, InteractionIntent, ConversationSummarizer, FinalResponseSafetyValidator
 
 if TYPE_CHECKING:
     from src.sandy.cognition.context.conversation_intelligence import (
@@ -133,6 +134,8 @@ class ConversationService:
         self.learning = learning
         self.conversation_intelligence = conversation_intelligence
         self.knowledge_graph = knowledge_graph
+        self.conversation_summarizer = ConversationSummarizer()
+        self.response_safety = FinalResponseSafetyValidator()
 
     def create_conversation(
         self,
@@ -271,10 +274,59 @@ class ConversationService:
                 conversational_state=candidate_state,
             )
 
-        memory_turn = self._handle_conversational_memory(
-            conversation_id=conversation_id,
-            user_content=user_content,
-            candidate_state=candidate_state,
+        route = route_interaction(user_content)
+        if route.intent is InteractionIntent.SUMMARIZE:
+            focus = "general"
+            lowered = user_content.casefold()
+            if "decision" in lowered:
+                focus = "decisions"
+            elif "action item" in lowered or "follow up" in lowered:
+                focus = "action_items"
+            elif "what changed" in lowered or "changes" in lowered:
+                focus = "changes"
+            supplied = route.primary.quoted_content
+            summary = (
+                self.conversation_summarizer.summarize_supplied(
+                    conversation_id, supplied, focus=focus
+                )
+                if supplied
+                else self.conversation_summarizer.summarize(
+                    conversation_id, self.store.get_messages(conversation_id), focus=focus
+                )
+            )
+            response_text = summary.text
+            assistant_message = self.store.add_message(
+                conversation_id=conversation_id, role="assistant", content=response_text
+            )
+            result = IntelligenceResult.success(
+                request_id=request_id, conversation_id=conversation_id,
+                content=response_text,
+                metadata={"pipeline": "phase5_conversation_summary", "summary_focus": focus, "source_turns": summary.turn_count},
+            )
+            return ConversationTurnResult(
+                conversation_id=conversation_id, user_message=user_message,
+                assistant_message=assistant_message, response=response_text,
+                request_id=request_id, intelligence_result=result,
+                conversational_state=candidate_state,
+            )
+
+        # Phase 5 routing has precedence over memory/project lookup. A draft,
+        # reply, rewrite, summary, translation, explanation, preparation, or
+        # action request must reach its own operation path first; incidental
+        # words such as “Project Alpha” cannot turn it into a memory answer.
+        memory_allowed = route.intent in {
+            InteractionIntent.MEMORY_REQUEST,
+            InteractionIntent.ANSWER,
+            InteractionIntent.CONVERSATION,
+        }
+        memory_turn = (
+            self._handle_conversational_memory(
+                conversation_id=conversation_id,
+                user_content=user_content,
+                candidate_state=candidate_state,
+            )
+            if memory_allowed
+            else None
         )
         if memory_turn is not None:
             response_text, candidate_state, operation = memory_turn
@@ -346,6 +398,15 @@ class ConversationService:
                 "I have not saved that as durable memory. I can save supported "
                 "personal information after you explicitly confirm it."
             )
+
+        trusted_outcome = str(result.metadata.get("agency_outcome_status", "")).lower() in {
+            "executed", "completed", "delivered", "sent", "verified"
+        }
+        safety = self.response_safety.validate(
+            response_text, trusted_agency_outcome=trusted_outcome
+        )
+        if safety.rewritten:
+            response_text = safety.text
 
         conversational_state = None
         if (

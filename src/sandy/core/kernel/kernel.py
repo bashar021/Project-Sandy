@@ -35,6 +35,8 @@ from src.sandy.self.goals.goals import GoalStore, GoalsService, MotivationStore,
 from src.sandy.core.identity.identity import SandyIdentity, load_or_create_identity
 from src.sandy.interfaces.cli.interaction import InteractionService, InterfaceService
 from src.sandy.cognition.interaction.service import Phase5InteractionService
+from src.sandy.cognition.interaction.working_session import WorkingCommunicationService
+from src.sandy.cognition.interaction.recipient import RecipientResolutionService
 from src.sandy.cognition.knowledge.knowledge import KnowledgeStore
 from src.sandy.cognition.learning.learning import LearningService
 from src.sandy.cognition.memory.memory import MemoryStore
@@ -344,6 +346,9 @@ def create_kernel(
     )
     interfaces.initialize()
     phase5 = Phase5InteractionService(personality_service=personality)
+    working_communication = WorkingCommunicationService(state)
+    working_communication.initialize()
+    phase5.working_communication = working_communication
 
     interaction = InteractionService(
         interfaces=interfaces,
@@ -356,6 +361,7 @@ def create_kernel(
     world = WorldStore(state)
     knowledge_graph = PersonalKnowledgeGraph(state, world)
     knowledge_graph.initialize()
+    phase5.recipient_resolution = RecipientResolutionService(knowledge_graph)
     context_observations = ContextObservationService(state)
     # Context snapshots can be requested by fixtures and domain services before
     # SandyKernel.start().  Initialize the observation store at composition

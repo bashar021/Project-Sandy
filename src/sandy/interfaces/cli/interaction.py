@@ -18,6 +18,7 @@ from src.sandy.cognition.context.world import PROVENANCE_SOURCES
 from src.sandy.cognition.interaction import (
     classify_interaction,
     normalize_interaction,
+    route_interaction,
     select_response_mode,
 )
 
@@ -737,6 +738,8 @@ class InteractionService:
             metadata=metadata,
         )
         interaction_intent = classify_interaction(normalized_request.content)
+        interaction_route = route_interaction(normalized_request.content)
+        interaction_intent = interaction_route.intent
         response_mode = select_response_mode(
             normalized_request.content, interaction_intent
         )
@@ -744,6 +747,7 @@ class InteractionService:
             **metadata,
             "phase5_intent": interaction_intent.value,
             "phase5_response_mode": response_mode.value,
+            "phase5_route_operations": "+".join(item.intent.value for item in interaction_route.operations),
         }
         if self.phase5_service is not None:
             phase5_plan = self.phase5_service.plan(

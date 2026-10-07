@@ -7,6 +7,15 @@ only when its dependency contracts and migration tests are green. Do not begin
 with a model prompt or vector database; begin with truth, provenance, and
 lifecycle contracts.
 
+## Implementation status
+
+Stage 0 and Stage 1 are complete. Stage 1 added the memory metadata contract
+and schema version 3 migration without removing or rewriting Phase 2 records.
+Stage 2 and Stage 4 are partially implemented: supported conversational
+proposals already require confirmation, and durable memories now expose safe
+provenance/lifecycle explanations. All other work below remains governed by
+its stage gate; see `04_PHASE_3_IMPLEMENTATION_GAP_AUDIT.md`.
+
 ## Stage 0 — Freeze the inherited baseline
 
 ### Work
@@ -182,4 +191,3 @@ lifecycle contracts.
 - Phase 1/2 regression baseline remains green.
 - No unexplained blockers or silently skipped required tests remain.
 - Phase 4 work has not been smuggled into Phase 3.
-

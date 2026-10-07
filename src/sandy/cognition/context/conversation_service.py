@@ -25,6 +25,7 @@ from src.sandy.cognition.memory.conversation_memory import (
     extract_memory_proposal,
     is_memory_query,
     is_current_project_query,
+    is_memory_explanation_query,
     is_project_list_query,
     is_project_history_query,
     pending_memory_response,
@@ -32,6 +33,7 @@ from src.sandy.cognition.memory.conversation_memory import (
     render_memory_summary,
     render_current_project,
     render_direct_memory_lookup,
+    render_memory_explanation,
     render_project_list,
     render_person_lookup,
     render_project_history,
@@ -404,6 +406,21 @@ class ConversationService:
             if isinstance(pending_data, dict)
             else None
         )
+
+        if is_memory_explanation_query(user_content):
+            previous_answer = next(
+                (
+                    message.content
+                    for message in reversed(self.store.get_messages(conversation_id))
+                    if message.role == "assistant"
+                ),
+                None,
+            )
+            return (
+                render_memory_explanation(self.memory, previous_answer),
+                candidate_state,
+                "memory_explanation",
+            )
 
         if is_memory_query(user_content):
             return (

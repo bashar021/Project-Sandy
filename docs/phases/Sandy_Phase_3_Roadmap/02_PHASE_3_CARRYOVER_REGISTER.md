@@ -19,12 +19,12 @@ registers remain evidence and must not become competing backlogs.
 
 | ID | Source | Item | Class | Owner stage | Completion evidence |
 | --- | --- | --- | --- | --- | --- |
-| P3-C01 | G10, FS12, FS17, RW-L3 | Lexical grounding lacks semantic retrieval, embeddings, and RAG | P3-CORE | 3 | Hybrid retrieval evaluation, fallback, restart, and privacy tests |
+| P3-C01 | G10, FS12, FS17, RW-L3 | Lexical grounding lacks semantic retrieval, embeddings, and RAG | P3-CORE | 3 | Hybrid retrieval evaluation, fallback, restart, and privacy tests; metadata foundation complete |
 | P3-C02 | G11, FS12 | No personal knowledge graph | P3-CORE | 5 | Entity, relationship, provenance, alias, and graph-query tests |
-| P3-C03 | FS04 | Ordinary conversation lacks general structured memory-candidate extraction | P3-CORE | 2 | Statement/question separation, confirmation, rejection, and truthfulness tests |
-| P3-C04 | G08 | No dedicated safe `explain_memory(memory_id)` API | P3-CORE | 4 | Provenance/lifecycle explanation tests without chain-of-thought |
+| P3-C03 | FS04 | Ordinary conversation lacks general structured memory-candidate extraction | P3-CORE | 2 | Statement/question separation, confirmation, rejection, and truthfulness tests; schema foundation complete |
+| P3-C04 | G08 | No dedicated safe `explain_memory(memory_id)` API | P3-CORE | 4 | **CLOSED:** API and conversational provenance/lifecycle explanation tests added |
 | P3-C05 | RW05, RW-L4 | Reconciliation is shallow; current/historical/contradictory facts need a full lifecycle | P3-CORE | 4 | Supersession, conflict-set, temporal, and correction acceptance |
-| P3-C06 | Acceptance chats | Typo, paraphrase, list, and statement-versus-question handling is incomplete | P3-CORE | 2 and 7 | Fixed intent/paraphrase corpus including “currently/currenly” variants |
+| P3-C06 | Acceptance chats | Typo, paraphrase, list, and statement-versus-question handling is incomplete | P3-CORE | 2 and 7 | PARTIAL: “currently/currenly” covered; broader fixed intent/paraphrase corpus remains |
 | P3-C07 | Acceptance chats | Person/entity recall needs general aliases, coreference, and relationship traversal | P3-CORE | 5 and 7 | Person, friend, colleague, alias, and ambiguous-name trails |
 | P3-C08 | G07, FS10 | ContextService fallback remains as an orchestration compatibility shim | P3-HARDENING | 6 | Consumer migration plus regression proof before deprecation |
 | P3-C09 | G06, FS03, FS08, RW-L5 | Live provider coverage is opt-in and environment-dependent | P3-HARDENING | 8 | Supported-provider matrix with explicit required/optional results |
@@ -50,4 +50,3 @@ registers remain evidence and must not become competing backlogs.
 Every active item must be resolved in the Phase 3 completion report as
 **closed**, **accepted limitation**, or **future with explicit approval**. No
 item may disappear merely because tests for it were not run.
-

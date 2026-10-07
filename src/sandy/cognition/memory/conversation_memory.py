@@ -31,8 +31,8 @@ _PROJECT_PATTERNS = (
         r"(?P<value>[A-Za-z0-9][\w .'-]{1,80}?)(?:[.!?]|$)"
     ),
     re.compile(
-        r"(?i)\b(?:i\s+am|i'm)\s+(?:currently\s+)?working\s+"
-        r"(?:currently\s+)?on\s+(?:project\s+)?"
+        r"(?i)\b(?:i\s+am|i'm)\s+(?:curren(?:tly|ly)\s+)?working\s+"
+        r"(?:curren(?:tly|ly)\s+)?on\s+(?:project\s+)?"
         r"(?P<value>[A-Za-z0-9][\w .'-]{1,80}?)(?:[.!?]|$)"
     ),
     re.compile(
@@ -119,6 +119,11 @@ _REJECTION = re.compile(
     r"(?i)^\s*(?:no|no\s+thanks|cancel|cancel\s+that|"
     r"don't\s+save|do\s+not\s+save|not\s+now|forget\s+it)"
     r"(?:[.! ]*)$"
+)
+_EXPLANATION_QUERY = re.compile(
+    r"(?i)^\s*(?:why\s+do\s+you\s+(?:believe|think|say)\s+that|"
+    r"why\s+is\s+that|what\s+is\s+(?:your|the)\s+(?:source|evidence)|"
+    r"how\s+do\s+you\s+know\s+that)\s*[?.!]*\s*$"
 )
 
 
@@ -214,6 +219,10 @@ def is_project_list_query(text: str) -> bool:
 
 def is_current_project_query(text: str) -> bool:
     return bool(_CURRENT_PROJECT_QUERY.fullmatch(_strip_speaker_prefix(text)))
+
+
+def is_memory_explanation_query(text: str) -> bool:
+    return bool(_EXPLANATION_QUERY.fullmatch(_strip_speaker_prefix(text)))
 
 
 def person_lookup_subject(text: str) -> str | None:
@@ -384,6 +393,67 @@ def render_direct_memory_lookup(memory_store: MemoryStore, text: str) -> str | N
         return None
     best = matches[0]
     return f"Based on confirmed memory: {best.memory.content}"
+
+
+def render_memory_explanation(
+    memory_store: MemoryStore,
+    previous_answer: str | None,
+) -> str:
+    """Explain the record supporting the previous grounded answer."""
+    if not previous_answer:
+        return "I need a previous memory-backed answer before I can explain its source."
+
+    candidates: list[tuple[float, Memory]] = []
+    answer_lower = previous_answer.casefold()
+    for memory in memory_store.recall_all(include_superseded=True):
+        if memory.memory_type == "system" or memory.source == "system":
+            continue
+        match = memory_store.score_relevance(previous_answer, memory)
+        score = match.score
+        if memory.content.casefold() in answer_lower:
+            score += 50.0
+        project = re.search(
+            r"(?i)\bmy\s+current\s+project\s+is\s+([^.!?]+)",
+            memory.content,
+        )
+        if project and project.group(1).strip().casefold() in answer_lower:
+            score += 25.0
+        if score > 0:
+            candidates.append((score, memory))
+
+    if not candidates:
+        return (
+            "I cannot identify a durable memory record supporting my previous "
+            "answer, so I cannot provide a reliable provenance explanation."
+        )
+
+    candidates.sort(key=lambda item: (-item[0], item[1].memory_id))
+    explanation = memory_store.explain_memory(candidates[0][1].memory_id)
+    if explanation is None:
+        return "The supporting memory record is no longer available."
+
+    if explanation.provenance == "confirmed_in_conversation":
+        source_label = "explicitly confirmed in conversation"
+        if explanation.source == MEMORY_SOURCE_USER_CORRECTION:
+            source_label += " and later preserved through a user correction"
+    else:
+        source_label = {
+            MEMORY_SOURCE_EXPLICIT: "explicitly confirmed in conversation",
+            MEMORY_SOURCE_USER_CORRECTION: "preserved through a user correction",
+        }.get(explanation.source, f"recorded from source '{explanation.source}'")
+    lifecycle = f"Its lifecycle status is {explanation.status}"
+    if explanation.superseded_by:
+        lifecycle += f", superseded by record {explanation.superseded_by}"
+    confidence = (
+        f" Confidence: {explanation.confidence:.2f}."
+        if explanation.confidence is not None
+        else ""
+    )
+    inference = " It is an inference." if explanation.inferred else " It is a direct record."
+    return (
+        f"I used durable memory {explanation.memory_id}: {explanation.content} "
+        f"It was {source_label}. {lifecycle}.{confidence}{inference}"
+    )
 
 
 def pending_memory_response(text: str, proposal: MemoryProposal) -> str | None:
@@ -581,8 +651,9 @@ def persist_confirmed_proposal(
             """
             INSERT INTO memories (
                 memory_id, memory_type, content, created_at, status, source,
-                updated_at, superseded_by, related_knowledge_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                updated_at, superseded_by, related_knowledge_id, provenance,
+                confidence, sensitivity, inferred, valid_from, valid_to
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 memory_id,
@@ -593,6 +664,12 @@ def persist_confirmed_proposal(
                 proposal.source,
                 now,
                 None,
+                None,
+                "confirmed_in_conversation",
+                1.0,
+                "normal",
+                0,
+                now,
                 None,
             ),
         )

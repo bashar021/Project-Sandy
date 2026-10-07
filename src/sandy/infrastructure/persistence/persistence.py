@@ -16,7 +16,7 @@ from src.sandy.core.configuration import SandyConfig
 from src.sandy.infrastructure.persistence.state import SandyState
 
 
-REQUIRED_SCHEMA_VERSION = 2
+REQUIRED_SCHEMA_VERSION = 3
 SANDY_SOFTWARE_VERSION = "0.1.0"
 LOCAL_NODE_ID = "node-local"
 LOCAL_NODE_TYPE = "local-machine"
@@ -486,6 +486,7 @@ class PersistenceService:
         return [
             (1, "infrastructure_foundation", self._migration_001_infrastructure),
             (2, "memory_relevance_and_correction", self._migration_002_memory_correction),
+            (3, "phase3_memory_contracts", self._migration_003_memory_contracts),
         ]
 
     def _ensure_infrastructure_schema(self) -> None:
@@ -586,6 +587,46 @@ class PersistenceService:
             ("updated_at", "TEXT"),
             ("superseded_by", "TEXT"),
             ("related_knowledge_id", "TEXT"),
+        ]
+        for name, decl in additions:
+            if name not in existing:
+                tx.execute(f"ALTER TABLE memories ADD COLUMN {name} {decl}")
+
+    def _migration_003_memory_contracts(self, tx: Any) -> None:
+        """Additive Phase 3 memory metadata; existing facts remain readable."""
+        rows = tx.fetch_all("PRAGMA table_info(memories)")
+        if not rows:
+            tx.execute(
+                """
+                CREATE TABLE IF NOT EXISTS memories (
+                    memory_id TEXT PRIMARY KEY,
+                    memory_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    source TEXT NOT NULL DEFAULT 'system',
+                    updated_at TEXT,
+                    superseded_by TEXT,
+                    related_knowledge_id TEXT,
+                    provenance TEXT,
+                    confidence REAL,
+                    sensitivity TEXT NOT NULL DEFAULT 'normal',
+                    inferred INTEGER NOT NULL DEFAULT 0,
+                    valid_from TEXT,
+                    valid_to TEXT
+                )
+                """
+            )
+            return
+
+        existing = {row[1] for row in rows}
+        additions = [
+            ("provenance", "TEXT"),
+            ("confidence", "REAL"),
+            ("sensitivity", "TEXT NOT NULL DEFAULT 'normal'"),
+            ("inferred", "INTEGER NOT NULL DEFAULT 0"),
+            ("valid_from", "TEXT"),
+            ("valid_to", "TEXT"),
         ]
         for name, decl in additions:
             if name not in existing:

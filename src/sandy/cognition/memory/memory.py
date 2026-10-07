@@ -16,6 +16,9 @@ MEMORY_SOURCE_USER = "user"
 MEMORY_SOURCE_USER_CORRECTION = "user_correction"
 MEMORY_SOURCE_EXPLICIT = "explicit"
 MEMORY_SOURCE_LEARNING = "learning"
+MEMORY_SENSITIVITY_NORMAL = "normal"
+MEMORY_SENSITIVITY_SENSITIVE = "sensitive"
+MEMORY_SENSITIVITY_RESTRICTED = "restricted"
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 
@@ -158,6 +161,12 @@ class Memory:
     updated_at: str | None = None
     superseded_by: str | None = None
     related_knowledge_id: str | None = None
+    provenance: str | None = None
+    confidence: float | None = None
+    sensitivity: str = MEMORY_SENSITIVITY_NORMAL
+    inferred: bool = False
+    valid_from: str | None = None
+    valid_to: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -179,6 +188,26 @@ class MemoryMatch:
         }
 
 
+@dataclass(frozen=True)
+class MemoryExplanation:
+    """Safe lifecycle/provenance explanation; never hidden chain-of-thought."""
+
+    memory_id: str
+    content: str
+    status: str
+    source: str
+    provenance: str | None
+    confidence: float | None
+    sensitivity: str
+    inferred: bool
+    valid_from: str | None
+    valid_to: str | None
+    superseded_by: str | None
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 class MemoryStore:
     """Stores and retrieves Sandy's memories."""
 
@@ -197,7 +226,13 @@ class MemoryStore:
                 source TEXT NOT NULL DEFAULT 'system',
                 updated_at TEXT,
                 superseded_by TEXT,
-                related_knowledge_id TEXT
+                related_knowledge_id TEXT,
+                provenance TEXT,
+                confidence REAL,
+                sensitivity TEXT NOT NULL DEFAULT 'normal',
+                inferred INTEGER NOT NULL DEFAULT 0,
+                valid_from TEXT,
+                valid_to TEXT
             )
             """
         )
@@ -213,6 +248,12 @@ class MemoryStore:
             ("updated_at", "TEXT"),
             ("superseded_by", "TEXT"),
             ("related_knowledge_id", "TEXT"),
+            ("provenance", "TEXT"),
+            ("confidence", "REAL"),
+            ("sensitivity", "TEXT NOT NULL DEFAULT 'normal'"),
+            ("inferred", "INTEGER NOT NULL DEFAULT 0"),
+            ("valid_from", "TEXT"),
+            ("valid_to", "TEXT"),
         ]
         for name, decl in additions:
             if name not in existing:
@@ -231,6 +272,12 @@ class MemoryStore:
         updated_at = row[6] if len(row) > 6 else None
         superseded_by = row[7] if len(row) > 7 else None
         related_knowledge_id = row[8] if len(row) > 8 else None
+        provenance = row[9] if len(row) > 9 else None
+        confidence = row[10] if len(row) > 10 else None
+        sensitivity = row[11] if len(row) > 11 and row[11] else MEMORY_SENSITIVITY_NORMAL
+        inferred = bool(row[12]) if len(row) > 12 and row[12] is not None else False
+        valid_from = row[13] if len(row) > 13 else None
+        valid_to = row[14] if len(row) > 14 else None
         return Memory(
             memory_id=row[0],
             memory_type=row[1],
@@ -241,11 +288,18 @@ class MemoryStore:
             updated_at=updated_at,
             superseded_by=superseded_by,
             related_knowledge_id=related_knowledge_id,
+            provenance=provenance,
+            confidence=confidence,
+            sensitivity=sensitivity,
+            inferred=inferred,
+            valid_from=valid_from,
+            valid_to=valid_to,
         )
 
     _SELECT = """
         SELECT memory_id, memory_type, content, created_at,
-               status, source, updated_at, superseded_by, related_knowledge_id
+               status, source, updated_at, superseded_by, related_knowledge_id,
+               provenance, confidence, sensitivity, inferred, valid_from, valid_to
         FROM memories
     """
 
@@ -260,12 +314,26 @@ class MemoryStore:
         superseded_by: str | None = None,
         related_knowledge_id: str | None = None,
         created_at: str | None = None,
+        provenance: str | None = None,
+        confidence: float | None = None,
+        sensitivity: str = MEMORY_SENSITIVITY_NORMAL,
+        inferred: bool = False,
+        valid_from: str | None = None,
+        valid_to: str | None = None,
     ) -> Memory:
         if memory_id is None:
             memory_id = self._generate_memory_id()
 
         if not memory_id:
             raise ValueError("Memory ID is required")
+        if confidence is not None and not 0.0 <= confidence <= 1.0:
+            raise ValueError("confidence must be between 0.0 and 1.0")
+        if sensitivity not in {
+            MEMORY_SENSITIVITY_NORMAL,
+            MEMORY_SENSITIVITY_SENSITIVE,
+            MEMORY_SENSITIVITY_RESTRICTED,
+        }:
+            raise ValueError("unsupported memory sensitivity")
 
         now = created_at or self._now()
         memory = Memory(
@@ -278,6 +346,12 @@ class MemoryStore:
             updated_at=now,
             superseded_by=superseded_by,
             related_knowledge_id=related_knowledge_id,
+            provenance=provenance,
+            confidence=confidence,
+            sensitivity=sensitivity,
+            inferred=bool(inferred),
+            valid_from=valid_from,
+            valid_to=valid_to,
         )
 
         self.state.execute(
@@ -291,9 +365,15 @@ class MemoryStore:
                 source,
                 updated_at,
                 superseded_by,
-                related_knowledge_id
+                related_knowledge_id,
+                provenance,
+                confidence,
+                sensitivity,
+                inferred,
+                valid_from,
+                valid_to
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 memory.memory_id,
@@ -305,6 +385,12 @@ class MemoryStore:
                 memory.updated_at,
                 memory.superseded_by,
                 memory.related_knowledge_id,
+                memory.provenance,
+                memory.confidence,
+                memory.sensitivity,
+                int(memory.inferred),
+                memory.valid_from,
+                memory.valid_to,
             ),
         )
 
@@ -334,6 +420,25 @@ class MemoryStore:
             )
 
         return [self._row_to_memory(row) for row in rows]
+
+    def explain_memory(self, memory_id: str) -> MemoryExplanation | None:
+        """Return bounded evidence metadata for one durable memory record."""
+        memory = self.recall(memory_id)
+        if memory is None:
+            return None
+        return MemoryExplanation(
+            memory_id=memory.memory_id,
+            content=memory.content,
+            status=memory.status,
+            source=memory.source,
+            provenance=memory.provenance,
+            confidence=memory.confidence,
+            sensitivity=memory.sensitivity,
+            inferred=memory.inferred,
+            valid_from=memory.valid_from,
+            valid_to=memory.valid_to,
+            superseded_by=memory.superseded_by,
+        )
 
     def forget(self, memory_id: str) -> bool:
         row = self.state.fetch_one(
@@ -368,6 +473,12 @@ class MemoryStore:
         superseded_by: str | None = None,
         related_knowledge_id: str | None = None,
         updated_at: str | None = None,
+        provenance: str | None = None,
+        confidence: float | None = None,
+        sensitivity: str | None = None,
+        inferred: bool | None = None,
+        valid_from: str | None = None,
+        valid_to: str | None = None,
     ) -> bool:
         existing = self.recall(memory_id)
         if existing is None:
@@ -384,6 +495,20 @@ class MemoryStore:
             if related_knowledge_id is not None
             else existing.related_knowledge_id
         )
+        new_provenance = provenance if provenance is not None else existing.provenance
+        new_confidence = confidence if confidence is not None else existing.confidence
+        new_sensitivity = sensitivity if sensitivity is not None else existing.sensitivity
+        new_inferred = bool(inferred) if inferred is not None else existing.inferred
+        new_valid_from = valid_from if valid_from is not None else existing.valid_from
+        new_valid_to = valid_to if valid_to is not None else existing.valid_to
+        if new_confidence is not None and not 0.0 <= new_confidence <= 1.0:
+            raise ValueError("confidence must be between 0.0 and 1.0")
+        if new_sensitivity not in {
+            MEMORY_SENSITIVITY_NORMAL,
+            MEMORY_SENSITIVITY_SENSITIVE,
+            MEMORY_SENSITIVITY_RESTRICTED,
+        }:
+            raise ValueError("unsupported memory sensitivity")
 
         self.state.execute(
             """
@@ -393,6 +518,12 @@ class MemoryStore:
                 status = ?,
                 superseded_by = ?,
                 related_knowledge_id = ?,
+                provenance = ?,
+                confidence = ?,
+                sensitivity = ?,
+                inferred = ?,
+                valid_from = ?,
+                valid_to = ?,
                 updated_at = ?
             WHERE memory_id = ?
             """,
@@ -402,6 +533,12 @@ class MemoryStore:
                 new_status,
                 new_superseded,
                 new_knowledge,
+                new_provenance,
+                new_confidence,
+                new_sensitivity,
+                int(new_inferred),
+                new_valid_from,
+                new_valid_to,
                 now,
                 memory_id,
             ),

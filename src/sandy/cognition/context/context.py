@@ -126,6 +126,9 @@ class ContextSnapshot:
     assembly_sources: tuple[str, ...] = ()
     # Stage 6 — conversation-scoped intelligence (not durable memory).
     conversational_state: Any | None = None
+    # Phase 4 temporary observation/situation slice.
+    current_situation_model: Any | None = None
+    context_observation_ids: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the snapshot into plain Python data."""
@@ -258,6 +261,13 @@ class ContextSnapshot:
                 and hasattr(self.conversational_state, "to_dict")
                 else self.conversational_state
             ),
+            "current_situation_model": (
+                self.current_situation_model.to_dict()
+                if self.current_situation_model is not None
+                and hasattr(self.current_situation_model, "to_dict")
+                else self.current_situation_model
+            ),
+            "context_observation_ids": list(self.context_observation_ids),
         }
 
 
@@ -294,6 +304,7 @@ class ContextService:
         persistence_service: Any | None = None,
         memory_store: Any | None = None,
         relevant_memory_limit: int = 5,
+        observation_service: Any | None = None,
     ) -> None:
         self.world = world
         self.identity = identity
@@ -310,6 +321,7 @@ class ContextService:
         self.persistence_service = persistence_service
         self.memory_store = memory_store
         self.relevant_memory_limit = max(1, relevant_memory_limit)
+        self.observation_service = observation_service
 
     def initialize(self) -> None:
         self.world.initialize()
@@ -767,6 +779,23 @@ class ContextService:
             )
             relevant_memories = [match.memory for match in matches]
 
+        current_situation_model = None
+        context_observation_ids: list[str] = []
+        if self.observation_service is not None:
+            observation_scope = (
+                f"{self.identity.identity_id}:{conversation_id}"
+                if conversation_id is not None
+                else self.identity.identity_id
+            )
+            current_situation_model = self.observation_service.current_situation(
+                observation_scope
+            )
+            context_observation_ids = [
+                observation_id
+                for claim in current_situation_model.claims
+                for observation_id in claim.supporting_observation_ids
+            ]
+
         return ContextSnapshot(
             identity={
                 "name": self.identity.name,
@@ -820,4 +849,6 @@ class ContextService:
             recovery_status=recovery_status,
             relevant_memories=relevant_memories,
             memory_query=memory_query,
+            current_situation_model=current_situation_model,
+            context_observation_ids=context_observation_ids,
         )

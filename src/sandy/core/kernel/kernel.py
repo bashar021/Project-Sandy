@@ -6,6 +6,7 @@ from src.sandy.agency.actions.agency import AgencyService
 from src.sandy.agency.agents.agents import AgentService
 from src.sandy.core.configuration.config import SandyConfig, get_config
 from src.sandy.cognition.context.context import ContextService
+from src.sandy.cognition.context.observations import ContextObservationService
 from src.sandy.cognition.context.conversation import ConversationStore
 from src.sandy.cognition.context.conversation_service import ConversationService
 from src.sandy.cognition.context.assembly import ContextAssembler, ContextAssemblyLimits
@@ -66,6 +67,7 @@ class SandyKernel:
         security: SecurityService,
         persistence: PersistenceService,
         intelligence: IntelligenceOrchestrator,
+        context_observations: ContextObservationService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -107,6 +109,7 @@ class SandyKernel:
         self.persistence = persistence
         self.infrastructure = persistence
         self.intelligence = intelligence
+        self.context_observations = context_observations
         self._started = False
         self._shutdown_done = False
 
@@ -127,6 +130,7 @@ class SandyKernel:
         self.perception.initialize()
         self.interfaces.initialize()
         self.context.initialize()
+        self.context_observations.initialize()
         self.reasoning_store.initialize()
 
         # Full integrity after domain schemas exist.
@@ -309,6 +313,12 @@ def create_kernel(
     world = WorldStore(state)
     knowledge_graph = PersonalKnowledgeGraph(state, world)
     knowledge_graph.initialize()
+    context_observations = ContextObservationService(state)
+    # Context snapshots can be requested by fixtures and domain services before
+    # SandyKernel.start().  Initialize the observation store at composition
+    # time as well as during runtime startup; the schema migration is
+    # idempotent, so this preserves both construction-time and start-time use.
+    context_observations.initialize()
     context = ContextService(
         world=world,
         identity=identity,
@@ -324,6 +334,7 @@ def create_kernel(
         perception_service=perception,
         persistence_service=persistence,
         memory_store=memory,
+        observation_service=context_observations,
     )
     context.initialize()
 
@@ -394,6 +405,7 @@ def create_kernel(
         security=security,
         persistence=persistence,
         intelligence=intelligence,
+        context_observations=context_observations,
     )
     # Exposed for inspection and tests; WorldStore remains the entity authority.
     kernel.knowledge_graph = knowledge_graph

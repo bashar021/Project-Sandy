@@ -2,7 +2,35 @@
 
 **Project:** Sandy  
 **Phase:** 4 — Context & Perception  
-**Status:** Exit procedure defined; implementation must pass every gate below.
+**Status:** Core observation/Context State implementation complete; Phase 4
+exit is not yet passed. Stages requiring live temporal, spatial, digital,
+perception, or physical-world providers remain open.
+
+## Implementation audit (2026-10-07)
+
+Implemented and regression-verified:
+
+- source registration with enabled/disabled and scope checks;
+- immutable, validated observations with timezone-aware timestamps;
+- provenance, confidence, expiry, and JSON-safe values;
+- idempotent duplicate ingestion and deterministic ordering;
+- temporary SQLite Context State separate from durable memory;
+- current-situation claims with supporting and conflicting observation IDs;
+- ContextSnapshot projection through the existing kernel/context path;
+- construction-time and runtime initialization safety;
+- full repository regression: `794 passed, 4 skipped`.
+
+Not yet implemented by this change:
+
+- concrete calendar/time, location/environment, device/application, file/screen,
+  visual, audio/speech, or physical-world adapters;
+- provider failure/restart/index-rebuild integration coverage for those adapters;
+- live-provider manual acceptance. These require real provider integrations or
+  user-supplied provider evidence; no mock provider is used or claimed here.
+
+Therefore this document is a verification contract, not a claim that all ten
+Phase 4 stages have passed. Phase 4 may be closed only after the remaining
+provider-backed gates below have real implementations and evidence.
 
 ## 1. Purpose
 

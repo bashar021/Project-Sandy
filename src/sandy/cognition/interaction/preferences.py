@@ -45,18 +45,23 @@ class PreferenceLifecycleService:
         proposal = self._pending.pop(conversation_id, None)
         if proposal is None or not confirmed:
             return None
-        kwargs = {proposal.field: proposal.value, "source": "explicit"}
-        return self.personality.set_interaction_preference(**kwargs)
+        return self._store_explicit(proposal.field, proposal.value)
 
     def correct(self, *, field: str, value: str) -> Any:
-        return self.personality.set_interaction_preference(**{field: value, "source": "explicit"})
+        return self._store_explicit(field, value)
 
     def reset(self, scope: str = "global") -> Any:
         if scope in {"global", "communication_style"}:
             return self.personality.reset_interaction_preferences()
         if scope == "work_messages":
-            return self.personality.clear_interaction_preference("formality")
+            return self.personality.update_personality(formality="neutral")
         raise ValueError(f"unsupported preference reset scope: {scope}")
+
+    def _store_explicit(self, field: str, value: str) -> Any:
+        """Persist each preference in the authority that owns its schema."""
+        if field == "formality":
+            return self.personality.update_personality(formality=value)
+        return self.personality.set_interaction_preference(**{field: value, "source": "explicit"})
 
     def resolve(self, *, current: dict[str, str] | None = None, durable: Any | None = None, inferred: dict[str, str] | None = None) -> dict[str, Any]:
         result = dict(inferred or {})
@@ -64,6 +69,8 @@ class PreferenceLifecycleService:
             result.update({"verbosity": durable.verbosity, "response_style": durable.response_style,
                            "formatting_preference": durable.formatting_preference,
                            "source": durable.source})
+        if hasattr(self.personality, "get_personality"):
+            result.setdefault("formality", self.personality.get_personality().formality)
         result.update(current or {})
         return result
 

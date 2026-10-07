@@ -47,7 +47,7 @@ from src.sandy.providers.models import (
     ModelProviderError,
     ModelTimeoutError,
 )
-from src.sandy.cognition.interaction import route_interaction, InteractionIntent, ConversationSummarizer, FinalResponseSafetyValidator
+from src.sandy.cognition.interaction import route_interaction, InteractionIntent, ConversationSummarizer, FinalResponseSafetyValidator, PreferenceLifecycleService
 
 if TYPE_CHECKING:
     from src.sandy.cognition.context.conversation_intelligence import (
@@ -136,6 +136,7 @@ class ConversationService:
         self.knowledge_graph = knowledge_graph
         self.conversation_summarizer = ConversationSummarizer()
         self.response_safety = FinalResponseSafetyValidator()
+        self.preference_lifecycle = PreferenceLifecycleService(personality_service) if personality_service is not None else None
 
     def create_conversation(
         self,
@@ -272,6 +273,16 @@ class ConversationService:
                 intelligence_result=result,
                 learning_experience_id=learning_experience_id,
                 conversational_state=candidate_state,
+            )
+
+        preference_turn = self._handle_phase5_preference(conversation_id, user_content, candidate_state)
+        if preference_turn is not None:
+            response_text = preference_turn
+            assistant_message = self.store.add_message(conversation_id=conversation_id, role="assistant", content=response_text)
+            return ConversationTurnResult(
+                conversation_id=conversation_id, user_message=user_message,
+                assistant_message=assistant_message, response=response_text,
+                request_id=request_id, conversational_state=candidate_state,
             )
 
         route = route_interaction(user_content)
@@ -444,6 +455,26 @@ class ConversationService:
             learning_experience_id=learning_experience_id,
             conversational_state=conversational_state,
         )
+
+    def _handle_phase5_preference(self, conversation_id: str, text: str, candidate_state: Any | None) -> str | None:
+        if self.preference_lifecycle is None:
+            return None
+        lowered = text.casefold().strip()
+        if lowered in {"yes", "yes please", "confirm", "save it"}:
+            saved = self.preference_lifecycle.confirm(conversation_id, True)
+            if saved is not None:
+                return "Saved your communication preference."
+        if lowered in {"no", "no thanks", "cancel"}:
+            if self.preference_lifecycle.confirm(conversation_id, False) is not None:
+                return "I did not save that communication preference."
+        if "reset" in lowered and "preference" in lowered:
+            scope = "work_messages" if "work" in lowered else "communication_style"
+            self.preference_lifecycle.reset(scope)
+            return "Communication preferences were reset to defaults."
+        proposal = self.preference_lifecycle.propose(conversation_id, text)
+        if proposal is not None:
+            return f"I can save {proposal.field}={proposal.value} for {proposal.scope}. Should I save it?"
+        return None
 
     def _handle_conversational_memory(
         self,

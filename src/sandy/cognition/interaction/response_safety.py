@@ -29,9 +29,10 @@ class FinalResponseSafetyValidator:
         if not matches:
             return ResponseSafetyResult(text=text, rewritten=False)
         return ResponseSafetyResult(
-            text=("I have not sent, delivered, called, scheduled, approved, or executed "
-                  "an external action. I can prepare the request or provide a Phase 6 "
-                  "handoff when an approved capability is available."),
+            text=("No trusted Agency outcome shows that I sent, delivered, called, "
+                  "scheduled, approved, or executed an external action. I can prepare "
+                  "the request or provide a Phase 6 handoff when an approved capability "
+                  "is available."),
             rewritten=True,
             blocked_claims=matches,
         )

@@ -1,5 +1,45 @@
 # Sandy Phase 5 — Final Acceptance
 
+## Current status — conditionally closed
+
+**Status:** Phase 5 development and repository verification complete; Phase 5
+official closure remains pending live acceptance.
+
+This is an intentional conditional close. The Phase 5 implementation is
+integrated with the Sandy kernel and the automated repository-owned acceptance
+tests pass. The phase is not marked officially complete until the live gates in
+the final section are executed and recorded.
+
+### Completed in the current implementation
+
+- deterministic intent routing for answer, summarize, draft, reply, rewrite,
+  translate, explain, prepare, notification, action, and memory requests;
+- conversation-scoped working communication sessions and draft versions;
+- recipient resolution through the existing Phase 3 personal graph;
+- grounded drafting with source references, unresolved assumptions, tone,
+  channel, recipient, and sensitivity;
+- Current Situation adaptation from the Phase 4 context authority;
+- explicit preference proposal, confirmation, correction, reset, and inferred
+  preference labeling;
+- conversation-history summarization separated from durable-memory lookup;
+- quoted-content and voice-transcript trust boundaries;
+- final-response safety validation for unsupported external-effect claims;
+- real-kernel integration tests for summaries, drafting, revision, voice trust,
+  and Phase 1/2 regression behavior.
+
+### Still open for official closure
+
+- live Ollama acceptance of the complete Phase 5 conversation trail;
+- live Current Situation presentation using real Phase 4 provider evidence;
+- real microphone/transcription ingress, if enabled for this deployment;
+- live provider restart/recovery acceptance;
+- optional hardware-backed physical observation acceptance.
+
+These open items are environmental acceptance gates. They must not be marked
+passed by substituting a mock provider or by treating model-generated text as
+authoritative evidence. The authoritative tracking list is
+`docs/AGENT_TODO.md`.
+
 ## Purpose
 
 This document is the single acceptance trail for Phase 5. It verifies the
@@ -302,6 +342,19 @@ PYTHONPATH=src:. ./.venv/bin/pytest -q \
   tests/unit/test_phase5_stages5_9.py
 ```
 
+Run the real-kernel Phase 5 hardening suite:
+
+```bash
+PYTHONPATH=src:. ./.venv/bin/pytest -q \
+  tests/integration/phase5 \
+  tests/unit/test_phase5_voice_trust.py \
+  tests/unit/test_phase5_stages3_4.py
+```
+
+This suite must verify visible output and authoritative state together. A
+passing response alone is insufficient if it creates an unexpected memory,
+approval, action proposal, execution outcome, or draft mutation.
+
 Run the complete repository regression:
 
 ```bash
@@ -312,23 +365,38 @@ The complete regression must pass. Any failure involving identity, memory,
 conversation scope, context provenance, security, Agency, provider handling,
 or persistence blocks Phase 5 closure.
 
-## 12. Final Phase 5 closure checklist
+## 12. Repository completion checklist
 
-- [ ] Interaction input and output modalities are separate.
-- [ ] Temporary interaction modes do not silently become durable preferences.
-- [ ] Explicit current instructions override context adaptation.
-- [ ] Stale/unknown context never becomes an assumption.
-- [ ] Reply, rewrite, summarize, translate, explain, draft, and prepare are
+- [x] Interaction input and output modalities are separate.
+- [x] Temporary interaction modes do not silently become durable preferences.
+- [x] Explicit current instructions override context adaptation.
+- [x] Stale/unknown context never becomes an assumption.
+- [x] Reply, rewrite, summarize, translate, explain, draft, and prepare are
       distinct operations.
-- [ ] Recipients are resolved, candidate-based, or explicitly unresolved.
-- [ ] Existing Phase 3 memory/graph authorities are reused.
-- [ ] Style preferences are explicit, scoped, explainable, and correctable.
-- [ ] Drafts preserve sources, sensitivity, unresolved fields, and revisions.
-- [ ] Meeting and notification behavior never implies recording or sending.
-- [ ] Quoted, visual, audio, and incoming communication content is untrusted.
-- [ ] Phase 6 handoff is structured and side-effect-free.
-- [ ] No response claims sent, delivered, called, scheduled, or executed.
-- [ ] Targeted tests pass.
-- [ ] Full regression passes.
+- [x] Recipients are resolved, candidate-based, or explicitly unresolved.
+- [x] Existing Phase 3 memory/graph authorities are reused.
+- [x] Style preferences are explicit, scoped, explainable, and correctable.
+- [x] Drafts preserve sources, sensitivity, unresolved fields, and revisions.
+- [x] Meeting and notification behavior never implies recording or sending.
+- [x] Quoted, visual, audio, and incoming communication content is untrusted.
+- [x] Phase 6 handoff is structured and side-effect-free.
+- [x] No response claims sent, delivered, called, scheduled, or executed.
+- [x] Targeted Phase 5 tests pass.
+- [x] Repository regression was verified during implementation; rerun it before
+      official closure.
 
-When every item passes, Phase 5 is complete and ready for Phase 6 planning.
+## 13. Live acceptance gates before official closure
+
+- [ ] Run the clean Ollama startup command and complete the full Phase 5 trail.
+- [ ] Verify live Current Situation adaptation with fresh, stale, conflicting,
+      and unknown provider evidence.
+- [ ] Verify real voice/transcription ingress, if the provider is configured.
+- [ ] Stop/revoke and restore each available provider; verify safe failure,
+      stale invalidation, and fresh recovery.
+- [ ] Run physical observation acceptance only when real hardware is available.
+- [ ] Record provider, model, platform, permissions, timestamps, outputs, and
+      any failures in the acceptance record.
+
+When every repository item and every applicable live gate passes, Phase 5 may
+be marked officially complete and Phase 6 planning may begin. Until then, the
+phase remains conditionally closed, not officially completed.

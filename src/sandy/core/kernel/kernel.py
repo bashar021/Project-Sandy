@@ -368,6 +368,7 @@ def create_kernel(
     # time as well as during runtime startup; the schema migration is
     # idempotent, so this preserves both construction-time and start-time use.
     context_observations.initialize()
+    phase5.situation_provider = lambda: context_observations.current_situation(identity.identity_id)
     context_domains = ContextDomainService(context_observations)
     filesystem = ReadOnlyFilesystemProvider(context_domains)
     calendar = CalendarService(CalendarProviderRouter())

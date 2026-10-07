@@ -760,6 +760,7 @@ class InteractionService:
                     "phase5_plan_intent": phase5_plan.intent.value,
                     "phase5_plan_mode": phase5_plan.response_mode,
                     "phase5_plan_brevity": phase5_plan.presentation.brevity,
+                    "phase5_plan_uncertainty": str(phase5_plan.presentation.uncertainty),
                 }
             )
 
@@ -799,6 +800,15 @@ class InteractionService:
 
         try:
             turn = self.conversation.send_message(conversation_id, normalized_text)
+            phase5_override = None
+            if self.phase5_service is not None:
+                grounded_response = self.phase5_service.validate_generated_communication(
+                    normalized_text, turn.response
+                )
+                phase5_override = self.phase5_service.record_communication_turn(
+                    conversation_id, normalized_text, grounded_response
+                )
+                phase5_override = phase5_override or grounded_response
             self.perception.record_event(
                 interface_id=interface_id,
                 session_id=session.session_id,
@@ -813,7 +823,7 @@ class InteractionService:
             output = self.perception.create_output(
                 interface_id=interface_id,
                 session_id=session.session_id,
-                content=turn.response,
+                content=phase5_override or turn.response,
                 correlation_id=perception_input.correlation_id,
                 conversation_id=conversation_id,
             )

@@ -9,6 +9,44 @@
 **Depends On:** Phase 1, Phase 2, Phase 3  
 **Primary Acceptance Target:** Current Situation Model
 
+## Phase 3 regression and reuse boundary
+
+Phase 4 acceptance must reuse and rerun the closed Phase 3 acceptance suite.
+Phase 4-specific tests must prove that temporary observations do not bypass
+Phase 3 memory confirmation, provenance, graph, privacy, identity, or Agency
+rules. No Phase 4 adapter or model output may create durable memory, a graph
+edge, permission, capability, approval, or action outcome without the existing
+Phase 3 service gates.
+
+## Authoritative acceptance scope
+
+| Acceptance area | Required result |
+| --- | --- |
+| Observation lifecycle | Source, timestamps, freshness, expiry, duplicates, and ordering are correct. |
+| Context State | Temporary state is inspectable, scoped, and separate from durable memory. |
+| Fusion | Compatible evidence is combined; conflicts and unknowns remain visible. |
+| Situation claims | Claims include confidence, validity, conflicts, and supporting observation IDs. |
+| Safety | Context cannot change identity, memory authority, permission, approval, or execution authority. |
+| Regression | All Phase 1–3 tests remain green. |
+
+Search, communication, external actions, proactive autonomy, robotics, and new
+memory/graph systems are not Phase 4 acceptance criteria. Their absence is not
+a Phase 4 failure; they belong to later phases.
+
+## Out-of-scope acceptance claims
+
+The following do not belong to Phase 4 acceptance:
+
+- universal or cross-application search;
+- email, messaging, calendar, or file actions;
+- proactive or autonomous execution;
+- robotics or embodiment control;
+- new durable memory, personal graph, identity, Agency, or provider systems.
+
+Those capabilities are accepted in their designated later phases. Phase 4
+acceptance verifies that current contextual evidence can be represented,
+expired, fused, explained, and safely consumed without breaking Phase 3.
+
 ---
 
 # 1. Purpose

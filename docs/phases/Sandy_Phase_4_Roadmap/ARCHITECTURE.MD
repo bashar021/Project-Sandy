@@ -9,6 +9,29 @@
 **Depends On:** Phase 1, Phase 2, Phase 3  
 **Primary Architectural Output:** Current Situation Model
 
+## Phase 3 architectural inheritance
+
+This architecture extends the closed Phase 3 contracts. `MemoryStore` remains
+the durable-memory authority, `PersonalKnowledgeGraph` remains the canonical
+personal entity/relationship authority, `ContextAssembler` remains the single
+context orchestration boundary, and Agency/Security remain the authority for
+actions and permissions. Phase 4 Context State is temporary evidence and must
+not become a duplicate memory or graph database.
+
+## Authoritative scope correction
+
+Any later section describing capabilities outside this table is a future
+boundary or example, not a Phase 4 implementation requirement.
+
+| Build in Phase 4 | Reuse from Phase 3 | Defer to later phases |
+| --- | --- | --- |
+| Observation contracts, temporary Context State, freshness, provenance, confidence, expiry, conflicts, fusion, situation claims | Identity, MemoryStore, personal graph, retrieval, reasoning, ContextAssembler, Security, Agency, persistence, provider boundary | Search, email, messaging, file/calendar actions, proactive execution, autonomy, robotics control, embodiment control |
+
+The only new Phase 4 authority is temporary current-context state. Durable
+personal truth remains owned by Phase 3. Context observations may reference
+Phase 3 entities, but cannot create, correct, approve, or execute anything
+without the existing Phase 3 services.
+
 ---
 
 # 1. Purpose
@@ -22,15 +45,30 @@ The architecture must support four capability areas:
 1. Environment & Situational Awareness
 2. Digital World Understanding
 3. Perception & Sensory Intelligence
-4. Physical World Intelligence & Embodiment
+4. Bounded Physical-World Observations
 
-All four areas converge on one architectural objective:
+These areas converge on one architectural objective:
 
 > **Maintain a useful, evidence-backed, confidence-aware model of the user's current situation.**
 
-Phase 4 is not an action-execution architecture.
+Phase 4 is not an action-execution, communication, search, robotics, or
+durable-knowledge architecture.
 
 It is a **context acquisition, interpretation, fusion, and situation-understanding architecture**.
+
+## Reused systems — no duplicate implementation
+
+The following remain Phase 3 authorities and are outside the Phase 4 build:
+
+- `MemoryStore` and durable-memory lifecycle;
+- `PersonalKnowledgeGraph` and canonical personal entities/relationships;
+- `ContextAssembler`, `ReasoningEngine`, and existing retrieval;
+- identity, security, Agency, approval, capability, and executor services;
+- persistence, migrations, backup/restore, and provider-boundary infrastructure.
+
+Phase 4 only adds temporary observation/context contracts and adapters around
+these authorities. A context observation may reference durable knowledge, but it
+must not create or replace it without the existing Phase 3 gates.
 
 ---
 

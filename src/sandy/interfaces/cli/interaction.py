@@ -15,6 +15,11 @@ from src.sandy.perception.text.perception import (
 )
 from src.sandy.infrastructure.persistence.state import SandyState
 from src.sandy.cognition.context.world import PROVENANCE_SOURCES
+from src.sandy.cognition.interaction import (
+    classify_interaction,
+    normalize_interaction,
+    select_response_mode,
+)
 
 
 INTERFACE_TYPES = frozenset({"cli", "text", "test"})
@@ -647,6 +652,7 @@ class InteractionService:
         input_adapter: TextInputAdapter | None = None,
         output_adapter: TextOutputAdapter | None = None,
         security_service: Any | None = None,
+        phase5_service: Any | None = None,
     ) -> None:
         self.interfaces = interfaces
         self.perception = perception
@@ -654,6 +660,7 @@ class InteractionService:
         self.input_adapter = input_adapter or TextInputAdapter()
         self.output_adapter = output_adapter or TextOutputAdapter()
         self.security_service = security_service
+        self.phase5_service = phase5_service
 
     def handle_text(
         self,
@@ -717,6 +724,39 @@ class InteractionService:
             conversation_id = conversation.conversation_id
             session = self.interfaces.store.update_session(
                 session.session_id, conversation_id=conversation_id
+            )
+
+        # Phase 5 Stages 1–2: record deterministic interaction shape as
+        # presentation metadata. Existing Conversation, Context, Memory,
+        # Agency, and provider services remain authoritative.
+        normalized_request = normalize_interaction(
+            normalized_text,
+            interface_id=interface_id,
+            session_id=session.session_id,
+            conversation_id=conversation_id,
+            metadata=metadata,
+        )
+        interaction_intent = classify_interaction(normalized_request.content)
+        response_mode = select_response_mode(
+            normalized_request.content, interaction_intent
+        )
+        metadata = {
+            **metadata,
+            "phase5_intent": interaction_intent.value,
+            "phase5_response_mode": response_mode.value,
+        }
+        if self.phase5_service is not None:
+            phase5_plan = self.phase5_service.plan(
+                normalized_request.content,
+                conversation_id=conversation_id,
+                interface=interface_id,
+            )
+            metadata.update(
+                {
+                    "phase5_plan_intent": phase5_plan.intent.value,
+                    "phase5_plan_mode": phase5_plan.response_mode,
+                    "phase5_plan_brevity": phase5_plan.presentation.brevity,
+                }
             )
 
         try:

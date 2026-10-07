@@ -17,7 +17,53 @@ PYTHONPATH=src:. ./.venv/bin/pytest -q
 All Phase 1–4 tests must pass. Phase 5 must not break identity, durable
 memory, graph, Context State, security, Agency, provider, or persistence rules.
 
+## Phase 1–4 reuse gates
+
+Before accepting any Phase 5 feature, verify that it:
+
+1. Reads identity, memory, people, and relationship facts from the existing
+   Phase 1–3 authorities.
+2. Reads current time, calendar, environment, screen, audio, visual, physical,
+   freshness, conflict, and provenance data from the existing Phase 4 context
+   contracts.
+3. Uses the existing capability registry, Agency proposal/approval lifecycle,
+   executor, and audit trail for any action handoff.
+4. Preserves conversation isolation and does not copy one conversation's
+   ephemeral context into another.
+5. Does not introduce a second memory store, graph, context/fusion service,
+   provider router, permission model, or execution path.
+6. Uses test fixtures only to validate contracts; fixture results are never
+   reported as evidence that a live external provider succeeded.
+
 ## 3. Acceptance matrix
+
+### Five proof questions
+
+Every Stage 5–9 test must answer these questions:
+
+1. **How should Sandy interact right now?** — interaction mode, modality,
+   brevity, tone, interruption, and privacy are explicit in the plan.
+2. **What communication is being prepared?** — draft, reply, rewrite,
+   summarize, translate, explain, or prepare intent is represented explicitly.
+3. **Who is it for?** — recipients are resolved from existing Phase 3
+   authorities, or remain candidates/unresolved when evidence is insufficient.
+4. **How should it be written or spoken?** — explicit style and current user
+   instructions take precedence over inferred or durable defaults.
+5. **Is this preparation or an external action?** — Phase 5 ends at a draft,
+   review, or typed Phase 6 handoff; it never reports an external effect.
+
+### Capability traceability
+
+| Capability group | Phase 5 implementation | Required proof |
+| --- | --- | --- |
+| Interaction mode | InteractionRequest and response-mode policy | Input and output modality remain separate; temporary mode does not silently become durable preference |
+| Response adaptation | PresentationResolver over Phase 4 context | Explicit current instruction overrides context; stale/unknown context never authorizes assumptions |
+| Communication understanding | CommunicationIntent and CommunicationRequest | Reply, rewrite, summarize, translate, explain, draft, and prepare remain distinct |
+| Communication composer | CommunicationDraft and bounded analysis | Drafts retain channel, audience, source references, unresolved fields, and sensitivity |
+| Recipient context | Candidate/unresolved recipient fields | Relationship context may influence style but cannot invent facts or permission |
+| Communication style | Existing preferences plus StyleProfile | Explicit preference wins; inferred preference remains unconfirmed and scoped |
+| Meeting/notification interaction | Presentation and NotificationProposal | Quiet/discreet behavior changes presentation only; no recording or contact authority |
+| History and handoff | Supersession and ActionHandoff contracts | Draft/review/proposal are distinct from sent/delivered/executed |
 
 | Area | Must pass |
 | --- | --- |

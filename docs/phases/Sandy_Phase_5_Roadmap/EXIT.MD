@@ -11,6 +11,19 @@ export SANDY_DATA_DIR="$(mktemp -d /tmp/sandy-phase5-exit.XXXXXX)"
 
 Record provider, model, schema version, runtime ID, and data directory.
 
+### Reuse and non-duplication review
+
+The exit record must also identify the Phase 1–4 services consumed by the
+implementation and confirm that no replacement was added for:
+
+- identity, conversation scope, persistence, or durable memory;
+- personal graph, retrieval, relationship history, or explainability;
+- Current Situation Model, observations, freshness, provenance, or fusion;
+- calendar, filesystem, screen, visual, audio, or physical providers;
+- capability registration, Agency approval, execution, or audit.
+
+Any exception requires an architecture decision before Phase 5 can pass.
+
 ## 2. Automated gates
 
 ```bash

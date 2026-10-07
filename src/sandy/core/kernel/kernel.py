@@ -34,6 +34,7 @@ from src.sandy.cognition.knowledge_graph import PersonalKnowledgeGraph
 from src.sandy.self.goals.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.core.identity.identity import SandyIdentity, load_or_create_identity
 from src.sandy.interfaces.cli.interaction import InteractionService, InterfaceService
+from src.sandy.cognition.interaction.service import Phase5InteractionService
 from src.sandy.cognition.knowledge.knowledge import KnowledgeStore
 from src.sandy.cognition.learning.learning import LearningService
 from src.sandy.cognition.memory.memory import MemoryStore
@@ -76,6 +77,7 @@ class SandyKernel:
         perception: PerceptionService,
         interfaces: InterfaceService,
         interaction: InteractionService,
+        phase5: Phase5InteractionService,
         security: SecurityService,
         persistence: PersistenceService,
         intelligence: IntelligenceOrchestrator,
@@ -129,6 +131,7 @@ class SandyKernel:
         self.session_service = interfaces
         self.interaction = interaction
         self.interaction_service = interaction
+        self.phase5 = phase5
         self.security = security
         self.security_service = security
         self.persistence = persistence
@@ -340,12 +343,14 @@ def create_kernel(
         default_interface_id=config.default_interface_id,
     )
     interfaces.initialize()
+    phase5 = Phase5InteractionService(personality_service=personality)
 
     interaction = InteractionService(
         interfaces=interfaces,
         perception=perception,
         conversation=conversation,
         security_service=security,
+        phase5_service=phase5,
     )
 
     world = WorldStore(state)
@@ -458,6 +463,7 @@ def create_kernel(
         perception=perception,
         interfaces=interfaces,
         interaction=interaction,
+        phase5=phase5,
         security=security,
         persistence=persistence,
         intelligence=intelligence,

@@ -28,6 +28,26 @@ Phase 5 reuses, without rebuilding:
 - Phase 4 Current Situation Model, context scope, freshness, and provenance;
 - Phase 3 Agency/security boundaries for any action handoff.
 
+### Explicit Phase 1–4 non-duplication register
+
+The following capabilities are complete foundations or established contracts
+from earlier phases. Phase 5 may consume them, adapt their presentation, or
+create a reference to their evidence, but must not implement a replacement:
+
+| Existing capability | Phase 5 treatment | Prohibited duplicate |
+| --- | --- | --- |
+| Identity, session, conversation scope, and persistence | Reuse existing authorities | A second identity, session, or conversation store |
+| Durable memory, personal graph, retrieval, and relationship history | Read through existing services and preserve provenance | A communication-specific memory or people graph |
+| Current Situation Model, temporal/spatial/digital observations, freshness, and fusion | Consume current context and expose uncertainty | A second context engine, freshness model, or fusion engine |
+| Calendar, filesystem, screen, visual, audio, and physical observation contracts | Use existing capability/provider boundaries | New calendar, files, screen, audio, or vision providers in Phase 5 |
+| Security policy, capability registry, Agency proposals, approvals, executor, and audit | Produce safe preparation/handoff records only | A second approval or execution path |
+| Model/provider routing, retries, failure handling, and runtime metadata | Use existing provider orchestration | A Phase 5-only model client or fake live provider |
+
+If a Phase 5 feature needs data not exposed by these contracts, the first
+choice is to extend the existing contract compatibly. Creating a new authority
+requires an explicit architecture decision and is not part of normal Phase 5
+implementation.
+
 ## 3. What Phase 5 adds
 
 - natural text and voice interaction contracts;

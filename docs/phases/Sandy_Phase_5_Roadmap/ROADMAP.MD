@@ -14,6 +14,18 @@ Phase 5 reuses identity, conversation, memory, graph, retrieval, reasoning,
 security, Agency, persistence, provider, context, and Current Situation Model
 contracts. It must not rebuild them or create parallel authorities.
 
+### Implementation guardrails
+
+- Treat Phase 1–4 services as the source of truth for identity, memory,
+  people, context, evidence, capabilities, approvals, and audit.
+- Add interaction and communication behavior as orchestration and presentation
+  over those services; do not add parallel stores or competing state machines.
+- Use deterministic contract fixtures only for unit and acceptance tests. Do not
+  call a fixture a live external provider, and do not add mocks to claim that a
+  real calendar, screen, audio, vision, or filesystem provider works.
+- Any proposed external action must remain a proposal until the existing
+  Agency lifecycle accepts and executes it in a later phase.
+
 ## Stage 1 — Interaction contract and interface normalization
 
 ### Objective
@@ -28,7 +40,8 @@ into one auditable InteractionRequest.
 - text/voice/transcript normalization;
 - empty, malformed, duplicate, and interrupted input handling;
 - conversation continuity across supported interfaces;
-- deterministic fake interface adapters.
+- deterministic interface contract fixtures/adapters that do not impersonate
+  live external providers.
 
 ### Acceptance
 

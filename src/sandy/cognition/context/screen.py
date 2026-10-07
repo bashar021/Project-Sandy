@@ -137,5 +137,7 @@ class MacOSScreenProvider:
             raise ScreenCaptureError("macOS screen capture failed") from exc
         if completed.returncode != 0:
             diagnostic = (completed.stderr or completed.stdout or "").lower()
+            if request.target == "display":
+                raise ScreenCaptureError(f"display {request.display} is unavailable")
             status = ScreenProviderStatus.PERMISSION_DENIED if "permission" in diagnostic or "denied" in diagnostic else ScreenProviderStatus.FAILED
             raise ScreenCaptureError(f"macOS screen capture failed: {status}")

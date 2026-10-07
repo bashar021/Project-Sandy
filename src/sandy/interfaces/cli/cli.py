@@ -4,6 +4,7 @@ import atexit
 
 from src.sandy.core.kernel.kernel import create_kernel
 from src.sandy.cognition.memory.memory import tokenize
+from src.sandy.interfaces.cli.phase4 import handle_phase4_request
 
 
 def main() -> None:
@@ -90,6 +91,14 @@ def main() -> None:
                     f"matched={', '.join(match.matched_terms)})"
                 )
 
+            continue
+
+        try:
+            phase4_response = handle_phase4_request(sandy, user_input)
+        except Exception as exc:
+            phase4_response = f"Phase 4 capability request failed safely: {exc}"
+        if phase4_response is not None:
+            print(f"Sandy: {phase4_response}")
             continue
 
         try:

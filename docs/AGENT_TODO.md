@@ -51,3 +51,15 @@ complete by the provider boundary alone:
 | Advanced screenshot-derived situation inference | Future Fusion/Intelligence work | Deferred | Screen text and vision output remain untrusted evidence and cannot create execution authority. |
 | Real VisionProvider integration and live image acceptance | Phase 4 perception gate | External acceptance pending | Requires a selected real vision provider and real image/screenshot evidence; the core boundary intentionally contains no mock provider. |
 | Real microphone/audio and speech providers with live acceptance | Phase 4 perception gate | External acceptance pending | Requires microphone permission and a selected real speech provider; the boundary intentionally contains no mock audio or transcription provider. |
+
+## External Phase 4 acceptance dependencies
+
+| Item | Owner | Status | Why it remains external |
+| --- | --- | --- | --- |
+| Change and validate macOS Screen Recording permissions | Phase 4 live acceptance | Pending | Requires changing Privacy & Security settings on the real Mac. |
+| Access real macOS location data | Phase 4 live acceptance | Pending | Requires Location Services permission and a real location provider. |
+| Capture real microphone audio | Phase 4 live acceptance | Pending | Requires microphone permission and an actual audio source. |
+| Run a real transcription provider | Phase 4 live acceptance | Pending | Requires a configured speech provider; no mock transcription is acceptable for closure. |
+| Run a real vision provider on actual images | Phase 4 live acceptance | Pending | Requires a configured vision-capable provider and real artifacts. |
+| Test physical sensors/devices | Phase 4 live acceptance | Pending/optional | Requires available real hardware; generic physical contracts do not require hardware. |
+| Prove live provider restart/recovery | Phase 4 live acceptance | Pending | Requires stopping/restarting real providers and observing recovery. |

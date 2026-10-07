@@ -49,3 +49,8 @@ def test_png_validation_rejects_empty_and_corrupt_artifacts(tmp_path: Path):
 def test_provider_status_is_explicit():
     assert ScreenProviderStatus.PERMISSION_DENIED == "permission_denied"
     assert ScreenProviderStatus.PERMISSION_REVOKED == "permission_revoked"
+
+
+def test_display_target_requires_positive_number():
+    with pytest.raises(ScreenCaptureError, match="positive display"):
+        ScreenCaptureRequest(target="display", display=0)

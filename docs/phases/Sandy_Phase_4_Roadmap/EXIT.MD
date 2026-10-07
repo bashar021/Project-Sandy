@@ -2,9 +2,8 @@
 
 **Project:** Sandy  
 **Phase:** 4 — Context & Perception  
-**Status:** Core observation/Context State implementation complete; Phase 4
-exit is not yet passed. Stages requiring live temporal, spatial, digital,
-perception, or physical-world providers remain open.
+**Status:** Partially closed. Repository implementation and automated
+acceptance are complete; live external-provider gates remain open.
 
 ## Implementation audit (2026-10-07)
 

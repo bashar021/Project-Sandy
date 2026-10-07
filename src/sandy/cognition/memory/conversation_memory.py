@@ -384,6 +384,10 @@ def render_direct_memory_lookup(memory_store: MemoryStore, text: str) -> str | N
         limit=3,
         min_matched_terms=2,
     )
+    if not matches:
+        hybrid = getattr(memory_store, "search_hybrid", None)
+        if callable(hybrid):
+            matches = hybrid(value, limit=3)
     matches = [
         item
         for item in matches
@@ -677,7 +681,7 @@ def persist_confirmed_proposal(
             tx.execute(
                 """
                 UPDATE memories
-                SET status = ?, source = ?, updated_at = ?, superseded_by = ?
+                SET status = ?, source = ?, updated_at = ?, superseded_by = ?, valid_to = ?
                 WHERE memory_id = ? AND COALESCE(status, 'active') = ?
                 """,
                 (
@@ -685,6 +689,7 @@ def persist_confirmed_proposal(
                     MEMORY_SOURCE_USER_CORRECTION,
                     now,
                     memory_id,
+                    now,
                     old_id,
                     MEMORY_STATUS_ACTIVE,
                 ),

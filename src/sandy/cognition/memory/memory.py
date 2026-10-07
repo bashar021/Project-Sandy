@@ -11,6 +11,8 @@ from src.sandy.infrastructure.persistence.state import SandyState
 
 MEMORY_STATUS_ACTIVE = "active"
 MEMORY_STATUS_SUPERSEDED = "superseded"
+MEMORY_STATUS_INVALIDATED = "invalidated"
+MEMORY_STATUS_STALE = "stale"
 MEMORY_SOURCE_SYSTEM = "system"
 MEMORY_SOURCE_USER = "user"
 MEMORY_SOURCE_USER_CORRECTION = "user_correction"
@@ -179,12 +181,18 @@ class MemoryMatch:
     memory: Memory
     score: float
     matched_terms: tuple[str, ...] = field(default_factory=tuple)
+    lexical_score: float | None = None
+    semantic_score: float | None = None
+    retrieval_strategy: str = "lexical"
 
     def to_dict(self) -> dict[str, object]:
         return {
             "memory": self.memory.to_dict(),
             "score": self.score,
             "matched_terms": list(self.matched_terms),
+            "lexical_score": self.lexical_score,
+            "semantic_score": self.semantic_score,
+            "retrieval_strategy": self.retrieval_strategy,
         }
 
 
@@ -206,6 +214,20 @@ class MemoryExplanation:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class MemoryConflict:
+    """An explicit unresolved contradiction between two durable records."""
+
+    conflict_id: str
+    memory_id_a: str
+    memory_id_b: str
+    reason: str
+    status: str
+    resolution: str | None
+    created_at: str
+    resolved_at: str | None
 
 
 class MemoryStore:
@@ -237,6 +259,24 @@ class MemoryStore:
             """
         )
         self._ensure_columns()
+        self.state.execute(
+            """
+            CREATE TABLE IF NOT EXISTS memory_conflicts (
+                conflict_id TEXT PRIMARY KEY,
+                memory_id_a TEXT NOT NULL,
+                memory_id_b TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                resolution TEXT,
+                created_at TEXT NOT NULL,
+                resolved_at TEXT
+            )
+            """
+        )
+        self.state.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_conflicts_status "
+            "ON memory_conflicts (status, created_at)"
+        )
 
     def _ensure_columns(self) -> None:
         """Additive columns for existing databases (idempotent)."""
@@ -439,6 +479,181 @@ class MemoryStore:
             valid_to=memory.valid_to,
             superseded_by=memory.superseded_by,
         )
+
+    def invalidate(self, memory_id: str, *, reason: str) -> bool:
+        """Retain an invalid record for history instead of deleting it."""
+        if not reason.strip() or self.recall(memory_id) is None:
+            return False
+        now = self._now()
+        self.state.execute(
+            """
+            UPDATE memories
+            SET status = ?, provenance = ?, valid_to = ?, updated_at = ?
+            WHERE memory_id = ?
+            """,
+            (MEMORY_STATUS_INVALIDATED, f"invalidated:{reason.strip()}", now, now, memory_id),
+        )
+        return True
+
+    def mark_stale(self, memory_id: str, *, reason: str) -> bool:
+        """Mark a record stale without silently changing or deleting it."""
+        if not reason.strip() or self.recall(memory_id) is None:
+            return False
+        now = self._now()
+        self.state.execute(
+            """
+            UPDATE memories
+            SET status = ?, provenance = ?, updated_at = ?
+            WHERE memory_id = ?
+            """,
+            (MEMORY_STATUS_STALE, f"stale:{reason.strip()}", now, memory_id),
+        )
+        return True
+
+    def mark_stale_before(self, cutoff: str, *, reason: str) -> list[str]:
+        """Apply an explicit, reviewable staleness policy to old active facts."""
+        if not isinstance(cutoff, str) or not cutoff.strip() or not reason.strip():
+            raise ValueError("cutoff and reason are required")
+        rows = self.state.fetch_all(
+            "SELECT memory_id FROM memories WHERE status = ? AND created_at < ?",
+            (MEMORY_STATUS_ACTIVE, cutoff),
+        )
+        updated: list[str] = []
+        for (memory_id,) in rows:
+            if self.mark_stale(str(memory_id), reason=reason):
+                updated.append(str(memory_id))
+        return updated
+
+    def revive(self, memory_id: str) -> bool:
+        """Explicitly revive an invalidated or stale record."""
+        existing = self.recall(memory_id)
+        if existing is None or existing.status not in {
+            MEMORY_STATUS_INVALIDATED,
+            MEMORY_STATUS_STALE,
+        }:
+            return False
+        now = self._now()
+        self.state.execute(
+            """
+            UPDATE memories
+            SET status = ?, provenance = ?, valid_to = NULL, updated_at = ?
+            WHERE memory_id = ?
+            """,
+            (MEMORY_STATUS_ACTIVE, "revived_by_explicit_lifecycle_action", now, memory_id),
+        )
+        return True
+
+    def consolidate(self, canonical_memory_id: str, duplicate_memory_ids: list[str]) -> list[str]:
+        """Supersede active duplicates while preserving their source records."""
+        canonical = self.recall(canonical_memory_id)
+        if canonical is None or canonical.status != MEMORY_STATUS_ACTIVE:
+            raise ValueError("canonical memory must exist and be active")
+        now = self._now()
+        consolidated: list[str] = []
+        with self.state.transaction() as tx:
+            for memory_id in sorted(set(duplicate_memory_ids)):
+                if memory_id == canonical_memory_id:
+                    continue
+                row = tx.fetch_one("SELECT status FROM memories WHERE memory_id = ?", (memory_id,))
+                if row is None or row[0] != MEMORY_STATUS_ACTIVE:
+                    continue
+                tx.execute(
+                    """
+                    UPDATE memories
+                    SET status = ?, superseded_by = ?, provenance = ?, valid_to = ?, updated_at = ?
+                    WHERE memory_id = ?
+                    """,
+                    (MEMORY_STATUS_SUPERSEDED, canonical_memory_id, "consolidated_duplicate", now, now, memory_id),
+                )
+                consolidated.append(memory_id)
+        return consolidated
+
+    def recall_at(self, as_of: str) -> list[Memory]:
+        """Return records whose recorded validity includes an ISO-8601 time."""
+        if not isinstance(as_of, str) or not as_of.strip():
+            raise ValueError("as_of is required")
+        rows = self.state.fetch_all(
+            self._SELECT
+            + " WHERE created_at <= ? AND (valid_to IS NULL OR valid_to > ?) "
+            "ORDER BY created_at ASC, memory_id ASC",
+            (as_of, as_of),
+        )
+        return [self._row_to_memory(row) for row in rows]
+
+    def record_conflict(
+        self,
+        memory_id_a: str,
+        memory_id_b: str,
+        *,
+        reason: str,
+        conflict_id: str | None = None,
+    ) -> MemoryConflict:
+        """Record, rather than silently resolve, a contradiction."""
+        if memory_id_a == memory_id_b:
+            raise ValueError("a conflict requires two distinct memories")
+        if not reason.strip() or self.recall(memory_id_a) is None or self.recall(memory_id_b) is None:
+            raise ValueError("conflict needs two existing memories and a reason")
+        now = self._now()
+        conflict = MemoryConflict(
+            conflict_id=conflict_id or f"memory-conflict-{uuid4().hex}",
+            memory_id_a=memory_id_a,
+            memory_id_b=memory_id_b,
+            reason=reason.strip(),
+            status="open",
+            resolution=None,
+            created_at=now,
+            resolved_at=None,
+        )
+        self.state.execute(
+            """
+            INSERT INTO memory_conflicts (
+                conflict_id, memory_id_a, memory_id_b, reason, status,
+                resolution, created_at, resolved_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                conflict.conflict_id,
+                conflict.memory_id_a,
+                conflict.memory_id_b,
+                conflict.reason,
+                conflict.status,
+                conflict.resolution,
+                conflict.created_at,
+                conflict.resolved_at,
+            ),
+        )
+        return conflict
+
+    def list_conflicts(self, *, status: str = "open") -> list[MemoryConflict]:
+        rows = self.state.fetch_all(
+            """
+            SELECT conflict_id, memory_id_a, memory_id_b, reason, status,
+                   resolution, created_at, resolved_at
+            FROM memory_conflicts WHERE status = ? ORDER BY created_at ASC, conflict_id ASC
+            """,
+            (status,),
+        )
+        return [MemoryConflict(*row) for row in rows]
+
+    def resolve_conflict(self, conflict_id: str, *, resolution: str) -> bool:
+        if not resolution.strip():
+            raise ValueError("resolution is required")
+        now = self._now()
+        existing = self.state.fetch_one(
+            "SELECT conflict_id FROM memory_conflicts WHERE conflict_id = ? AND status = 'open'",
+            (conflict_id,),
+        )
+        if existing is None:
+            return False
+        self.state.execute(
+            """
+            UPDATE memory_conflicts
+            SET status = 'resolved', resolution = ?, resolved_at = ?
+            WHERE conflict_id = ?
+            """,
+            (resolution.strip(), now, conflict_id),
+        )
+        return True
 
     def forget(self, memory_id: str) -> bool:
         row = self.state.fetch_one(
@@ -668,3 +883,30 @@ class MemoryStore:
             if len(unique) >= limit:
                 break
         return unique
+
+    def search_hybrid(
+        self,
+        query: str,
+        *,
+        limit: int = 5,
+        memory_type: str | None = None,
+        include_superseded: bool = False,
+        allow_sensitive: bool = False,
+    ) -> list[MemoryMatch]:
+        """Hybrid lexical + deterministic semantic retrieval over durable facts.
+
+        The derived local index is rebuilt from authoritative Memory records for
+        each query. It therefore never becomes a stale source of truth.
+        """
+        from src.sandy.cognition.memory.semantic import LocalSemanticMemoryIndex
+
+        candidates = self.recall_all(include_superseded=include_superseded)
+        if memory_type is not None:
+            candidates = [item for item in candidates if item.memory_type == memory_type]
+        if not allow_sensitive:
+            candidates = [
+                item
+                for item in candidates
+                if item.sensitivity == MEMORY_SENSITIVITY_NORMAL
+            ]
+        return LocalSemanticMemoryIndex(candidates).search(query, limit=limit)

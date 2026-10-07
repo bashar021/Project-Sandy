@@ -61,3 +61,19 @@ def test_common_currently_misspelling_creates_project_proposal_not_missing_answe
     )
     assert "Project Orion has not been saved yet" in pending
 
+
+def test_semantic_career_question_uses_confirmed_profession_memory(kernel) -> None:
+    kernel.start()
+    conversation = kernel.conversation.create_conversation()
+
+    _chat(
+        kernel,
+        conversation.conversation_id,
+        "My profession is software engineering.",
+    )
+    _chat(kernel, conversation.conversation_id, "Yes.")
+
+    response = _chat(kernel, conversation.conversation_id, "What is my career?")
+    assert response == (
+        "Based on confirmed memory: Your profession is software engineering."
+    )

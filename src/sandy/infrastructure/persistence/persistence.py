@@ -16,7 +16,7 @@ from src.sandy.core.configuration import SandyConfig
 from src.sandy.infrastructure.persistence.state import SandyState
 
 
-REQUIRED_SCHEMA_VERSION = 3
+REQUIRED_SCHEMA_VERSION = 4
 SANDY_SOFTWARE_VERSION = "0.1.0"
 LOCAL_NODE_ID = "node-local"
 LOCAL_NODE_TYPE = "local-machine"
@@ -487,6 +487,7 @@ class PersistenceService:
             (1, "infrastructure_foundation", self._migration_001_infrastructure),
             (2, "memory_relevance_and_correction", self._migration_002_memory_correction),
             (3, "phase3_memory_contracts", self._migration_003_memory_contracts),
+            (4, "phase3_memory_lifecycle_conflicts", self._migration_004_memory_conflicts),
         ]
 
     def _ensure_infrastructure_schema(self) -> None:
@@ -631,6 +632,29 @@ class PersistenceService:
         for name, decl in additions:
             if name not in existing:
                 tx.execute(f"ALTER TABLE memories ADD COLUMN {name} {decl}")
+
+    def _migration_004_memory_conflicts(self, tx: Any) -> None:
+        """Track unresolved memory contradictions without deleting evidence."""
+        tx.execute(
+            """
+            CREATE TABLE IF NOT EXISTS memory_conflicts (
+                conflict_id TEXT PRIMARY KEY,
+                memory_id_a TEXT NOT NULL,
+                memory_id_b TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                resolution TEXT,
+                created_at TEXT NOT NULL,
+                resolved_at TEXT
+            )
+            """
+        )
+        tx.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_memory_conflicts_status
+            ON memory_conflicts (status, created_at)
+            """
+        )
 
     # ------------------------------------------------------------------
     # Integrity / health

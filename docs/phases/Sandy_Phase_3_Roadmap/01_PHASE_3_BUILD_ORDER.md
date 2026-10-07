@@ -11,10 +11,11 @@ lifecycle contracts.
 
 Stage 0 and Stage 1 are complete. Stage 1 added the memory metadata contract
 and schema version 3 migration without removing or rewriting Phase 2 records.
-Stage 2 and Stage 4 are partially implemented: supported conversational
-proposals already require confirmation, and durable memories now expose safe
-provenance/lifecycle explanations. All other work below remains governed by
-its stage gate; see `04_PHASE_3_IMPLEMENTATION_GAP_AUDIT.md`.
+Stages 2, 3, and 4 are complete: supported conversational proposals require
+confirmation; hybrid local semantic retrieval,
+sensitivity filtering, lifecycle operations, conflict tracking, temporal
+recall, consolidation, and safe provenance explanations are implemented and
+tested. See `04_PHASE_3_IMPLEMENTATION_GAP_AUDIT.md`.
 
 ## Stage 0 — Freeze the inherited baseline
 

@@ -33,3 +33,11 @@ from .observations import (
     Observation,
     SituationClaim,
 )
+from .domains import ContextDomain, ContextDomainService, DomainObservation
+from .filesystem import FilesystemObservationError, FilesystemRoot, ReadOnlyFilesystemProvider
+from .calendar import CalendarAccount, CalendarEvent, CalendarPort, CalendarProviderRouter, CalendarService, IcsCalendarProvider
+from .screen import MacOSScreenProvider, ScreenArtifact, ScreenCaptureError, ScreenCaptureRequest, ScreenCaptureService, ScreenProvider
+from .files import FileMetadata, FileOperationError, FileProvider, FileProviderRouter, FileRef, FileService, LocalFileProvider
+from .temporal import EventState, EvidenceFreshness, SystemClock, TemporalContext, TemporalContextAdapter
+from .spatial import LocationObservation, LocationProvider, LocationProviderStatus, LocationState, SpatialContext, SpatialContextAdapter, SpatialError
+from .digital import DigitalContextAdapter, DigitalError, DigitalFreshness, DigitalLifecycle, DigitalObservation, DigitalProvider, DigitalState, MacOSDigitalProvider

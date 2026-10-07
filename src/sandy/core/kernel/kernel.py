@@ -7,6 +7,14 @@ from src.sandy.agency.agents.agents import AgentService
 from src.sandy.core.configuration.config import SandyConfig, get_config
 from src.sandy.cognition.context.context import ContextService
 from src.sandy.cognition.context.observations import ContextObservationService
+from src.sandy.cognition.context.domains import ContextDomainService
+from src.sandy.cognition.context.filesystem import ReadOnlyFilesystemProvider
+from src.sandy.cognition.context.calendar import CalendarProviderRouter, CalendarService
+from src.sandy.cognition.context.screen import MacOSScreenProvider, ScreenCaptureService
+from src.sandy.cognition.context.files import FileProviderRouter, FileService, LocalFileProvider
+from src.sandy.cognition.context.temporal import TemporalContextAdapter
+from src.sandy.cognition.context.spatial import SpatialContextAdapter
+from src.sandy.cognition.context.digital import DigitalContextAdapter, MacOSDigitalProvider
 from src.sandy.cognition.context.conversation import ConversationStore
 from src.sandy.cognition.context.conversation_service import ConversationService
 from src.sandy.cognition.context.assembly import ContextAssembler, ContextAssemblyLimits
@@ -68,6 +76,15 @@ class SandyKernel:
         persistence: PersistenceService,
         intelligence: IntelligenceOrchestrator,
         context_observations: ContextObservationService,
+        context_domains: ContextDomainService,
+        filesystem: ReadOnlyFilesystemProvider,
+        calendar: CalendarService,
+        screen: ScreenCaptureService,
+        files: FileService,
+        temporal: TemporalContextAdapter,
+        spatial: SpatialContextAdapter,
+        digital: DigitalContextAdapter,
+        digital_provider: MacOSDigitalProvider,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -110,6 +127,15 @@ class SandyKernel:
         self.infrastructure = persistence
         self.intelligence = intelligence
         self.context_observations = context_observations
+        self.context_domains = context_domains
+        self.filesystem = filesystem
+        self.calendar = calendar
+        self.screen = screen
+        self.files = files
+        self.temporal = temporal
+        self.spatial = spatial
+        self.digital = digital
+        self.digital_provider = digital_provider
         self._started = False
         self._shutdown_done = False
 
@@ -319,6 +345,20 @@ def create_kernel(
     # time as well as during runtime startup; the schema migration is
     # idempotent, so this preserves both construction-time and start-time use.
     context_observations.initialize()
+    context_domains = ContextDomainService(context_observations)
+    filesystem = ReadOnlyFilesystemProvider(context_domains)
+    calendar = CalendarService(CalendarProviderRouter())
+    screen = ScreenCaptureService(MacOSScreenProvider(), config.data_dir / "screen_artifacts")
+    file_router = FileProviderRouter()
+    file_router.register(LocalFileProvider(config.data_dir))
+    files = FileService(file_router)
+    temporal = TemporalContextAdapter(calendar, context_domains)
+    spatial = SpatialContextAdapter(context_domains)
+    digital = DigitalContextAdapter(context_domains)
+    digital_provider = MacOSDigitalProvider()
+    context_observations.register_source(
+        source_id="filesystem", source_kind="filesystem", scope=identity.identity_id
+    )
     context = ContextService(
         world=world,
         identity=identity,
@@ -406,6 +446,15 @@ def create_kernel(
         persistence=persistence,
         intelligence=intelligence,
         context_observations=context_observations,
+        context_domains=context_domains,
+        filesystem=filesystem,
+        calendar=calendar,
+        screen=screen,
+        files=files,
+        temporal=temporal,
+        spatial=spatial,
+        digital=digital,
+        digital_provider=digital_provider,
     )
     # Exposed for inspection and tests; WorldStore remains the entity authority.
     kernel.knowledge_graph = knowledge_graph

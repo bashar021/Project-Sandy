@@ -1,0 +1,38 @@
+# Sandy Agent TODO Register
+
+This register records intentionally deferred work so future agents pick it up
+in the correct phase instead of expanding a completed contract or creating a
+duplicate authority.
+
+## Deferred from Phase 4 Temporal Context
+
+| Item | Owner | Status | Boundary |
+| --- | --- | --- | --- |
+| Meeting attendance inference | Phase 4 Stage 10 — Fusion | Pending | Combine calendar with application, screen, audio, or location evidence; never infer attendance from calendar alone. |
+| Calendar + screen + audio/location fusion | Phase 4 Stage 10 — Fusion | Pending | Produce explainable claims with supporting and conflicting observation IDs. |
+| Complex confidence scoring | Phase 4 Stage 10 — Fusion | Pending | Keep the Temporal Adapter deterministic; scoring belongs to cross-source fusion. |
+| Sophisticated evidence conflict resolution | Phase 4 Stage 10 — Fusion | Pending | Preserve conflicts and uncertainty; do not let the temporal adapter choose between unrelated sources. |
+| Recurrence resolution | Calendar provider responsibility | Pending | Providers must return normalized occurrences; Sandy must not build a second recurrence engine. |
+| Long-term temporal history and reasoning | Future intelligence/history phase | Deferred | Requires a future history and reasoning design; it is not needed to close Phase 4 temporal context. |
+
+## Implementation rules for future agents
+
+1. Do not move attendance inference, confidence scoring, or cross-source
+   correlation into `TemporalContextAdapter`.
+2. Do not add a second calendar, memory, graph, or authority store.
+3. Every derived fusion claim must retain source and observation IDs.
+4. Unknown, stale, invalid, unavailable, and conflicting states must remain
+   representable.
+5. Do not add mock providers. Use real provider adapters or deterministic
+   contract tests that do not pretend to be live external evidence.
+6. Reconcile this register with the active phase roadmap before implementation.
+
+## Digital Environment items not closable without real external access
+
+| Item | Owner | Status | Reason |
+| --- | --- | --- | --- |
+| macOS Accessibility permission-denied/revocation acceptance | Phase 4 live-provider gate | External acceptance pending | Requires changing the host's Privacy & Security permission while Sandy is running. |
+| Windows/Linux/remote digital providers | Later provider integration phases | Future | No provider credentials or remote-device transport is part of the current project. |
+| Real account integrations | Provider-specific integration phase | Future | Requires explicit OAuth/provider configuration; credentials must never enter Context State. |
+| Live service degradation/recovery matrix | Phase 4 live-provider gate | External acceptance pending | Requires real integrated services to fail, recover, and be restarted. |
+| Cross-device presence and identity correlation | Future fusion phase | Deferred | Intentionally outside the bounded Digital Environment contract. |

@@ -16,13 +16,39 @@ Implemented and regression-verified:
 - idempotent duplicate ingestion and deterministic ordering;
 - temporary SQLite Context State separate from durable memory;
 - current-situation claims with supporting and conflicting observation IDs;
+- provider-neutral domain contracts for temporal, spatial, environmental,
+  digital, information, visual, audio, and physical evidence;
+- domain evidence routed through the existing source, scope, provenance, and
+  temporary-state authority;
+- read-only filesystem evidence with explicit root allowlisting, traversal and
+  symlink-escape protection, metadata-only collection, and no execution or
+  mutation;
+- dynamic calendar capability with runtime provider routing, category-aware
+  calendar accounts, read-only event queries, and a real local ICS provider;
+- provider-neutral screen capture service with controlled artifact storage,
+  target validation, fail-closed permission handling, and a real macOS
+  `screencapture` provider;
+- provider-neutral Files capability with runtime provider routing, local
+  provider list/read/search/metadata operations, separately authorized
+  mutation operations, root containment, and cross-provider boundary checks;
+- deterministic Temporal Context Adapter with trusted system time, timezone,
+  upcoming/active/ended/unknown event states, separate freshness state,
+  invalid-timestamp handling, provenance, and Context State projection;
+- bounded Spatial Context Adapter with validated coordinates, accuracy,
+  fresh/stale/unknown location state, provenance, permission/failure handling,
+  and Context State projection without movement or travel inference;
+- Digital Environment Context with provider-neutral observations for active
+  applications, devices, services, and conservative account context, plus a
+  real macOS provider boundary and safe unavailable/unknown behavior;
+- centralized Digital Environment freshness and lifecycle states, structured
+  source-device/activity data, and safe permission/error classification;
 - ContextSnapshot projection through the existing kernel/context path;
 - construction-time and runtime initialization safety;
-- full repository regression: `794 passed, 4 skipped`.
+- full repository regression: `818 passed, 4 skipped`.
 
 Not yet implemented by this change:
 
-- concrete calendar/time, location/environment, device/application, file/screen,
+- concrete environment, screen,
   visual, audio/speech, or physical-world adapters;
 - provider failure/restart/index-rebuild integration coverage for those adapters;
 - live-provider manual acceptance. These require real provider integrations or

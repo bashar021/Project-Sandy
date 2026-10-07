@@ -30,6 +30,7 @@ Phase 2 established. Phase 2 behavior remains a mandatory regression baseline.
 | `08_PHASE_3_STAGES_7_8_BUILD_AND_ACCEPTANCE_PLAN.md` | Combined build plan, acceptance gates, and remaining Phase 3 gaps |
 | `09_PHASE_3_CLOSURE_CHECKLIST_AND_ANALYSIS.md` | No-skip Stage 9 analysis and final evidence checklist |
 | `10_PHASE_3_FINAL_CLOSURE_REPORT.md` | Executed Stage 9 evidence and final Phase 3 closure decision |
+| `11_PHASE_1_TO_3_COMPLETE_MANUAL_ACCEPTANCE_CHAT.md` | Copy-pasteable manual verification chat for Phases 1–3 |
 
 ## Source of truth order
 

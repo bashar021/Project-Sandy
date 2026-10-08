@@ -206,6 +206,11 @@ class SandyKernel:
                 + "; ".join(integrity.errors)
             )
 
+        # Recovery is complete and essential persistence/Security state is
+        # valid. Only now may Agency mutation and dispatch entry points open.
+        self.persistence.set_runtime_readiness("READY")
+        self.agency.set_runtime_readiness("READY")
+
         print(f"{self.identity.name} is starting...")
         print(f"Identity ID: {self.identity.identity_id}")
         print(f"Version: {self.identity.version}")
@@ -235,7 +240,16 @@ class SandyKernel:
     def shutdown(self) -> None:
         if self._shutdown_done:
             return
-        self.persistence.end_runtime(clean=True)
+        # Shutdown must be able to clear the active-runtime marker; after that
+        # point this process is intentionally fenced from all further writes.
+        fence = self.state.get_runtime_fence()
+        self.state.set_runtime_fence(None)
+        try:
+            self.persistence.end_runtime(clean=True)
+        finally:
+            # Keep the old generation fence attached to stale service objects;
+            # a later runtime with a different active ID will reject them.
+            self.state.set_runtime_fence(fence)
         self.probe_coordinator.close()
         self._shutdown_done = True
 
@@ -330,6 +344,24 @@ def create_kernel(
 
     recovery: RecoveryStatus = persistence.begin_runtime()
     _ = recovery  # available via persistence.last_recovery
+    runtime_generation = persistence.current_runtime.runtime_id if persistence.current_runtime else None
+
+    def runtime_fence(connection: object) -> None:
+        """Reject stale workers inside the same SQLite mutation transaction."""
+        if runtime_generation is None:
+            raise RuntimeError("runtime generation is unavailable")
+        def fetch_one(query: str, parameters: tuple[object, ...] = ()) -> tuple[object, ...] | None:
+            if hasattr(connection, "fetch_one"):
+                return connection.fetch_one(query, parameters)  # type: ignore[attr-defined]
+            return connection.execute(query, parameters).fetchone()  # type: ignore[attr-defined]
+
+        active = fetch_one("SELECT value FROM system_state WHERE key = 'active_runtime_id'")
+        current = fetch_one(
+            "SELECT status FROM runtime_instances WHERE runtime_id = ?",
+            (runtime_generation,),
+        )
+        if not active or active[0] != runtime_generation or not current or current[0] != "active":
+            raise RuntimeError("stale runtime generation cannot mutate durable state")
 
     memory = MemoryStore(state)
     memory.initialize()
@@ -402,7 +434,10 @@ def create_kernel(
         security_service=security,
         allow_privileged_authority=True,
     )
+    persistence.set_runtime_readiness("RECOVERING")
+    agency.set_runtime_readiness("RECOVERING")
     agency.initialize()
+    agency.phase6.store.set_runtime_fence(runtime_fence)
 
     agents = AgentService(
         state,
@@ -466,7 +501,10 @@ def create_kernel(
     filesystem = ReadOnlyFilesystemProvider(context_domains)
     calendar_router = CalendarProviderRouter()
     calendar = CalendarService(calendar_router, state)
-    calendar_router.register(LocalCalendarProvider(state))
+    calendar.set_mutation_guard(lambda: persistence.runtime_readiness == "READY")
+    local_calendar_provider = LocalCalendarProvider(state)
+    local_calendar_provider.set_runtime_fence(runtime_fence)
+    calendar_router.register(local_calendar_provider)
     calendar.initialize()
     # Sandy-owned default scopes; users can add further categories without
     # changing the provider or temporal-context contracts.
@@ -626,6 +664,11 @@ def create_kernel(
         permission_policy=permission_policy,
         acquisition=acquisition,
     )
+    # Install the same generation fence on every state mutation path after
+    # composition is complete. Startup writes are still allowed for this
+    # active generation, while a stale worker is rejected inside the commit
+    # transaction after ownership changes.
+    state.set_runtime_fence(runtime_fence)
     # Exposed for inspection and tests; WorldStore remains the entity authority.
     kernel.knowledge_graph = knowledge_graph
     return kernel

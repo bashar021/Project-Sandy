@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from src.sandy.cognition.context.files import FileRef
 from src.sandy.cognition.context.screen import ScreenCaptureError, ScreenCaptureRequest
@@ -214,7 +215,7 @@ def _parse_calendar_event(text: str, calendar: Any) -> CalendarEvent | None:
     category = "work" if re.search(r"\bwork|office\b", title, re.I) else "personal"
     calendar_id = category if category in calendar._accounts else "personal"
     return CalendarEvent(
-        event_id=f"event-{datetime.now().timestamp():.0f}", calendar_id=calendar_id,
+        event_id=f"event-{uuid4().hex}", calendar_id=calendar_id,
         title=title.strip(), starts_at=local.isoformat(), ends_at=end.isoformat(),
         provider_id="sandy-local", category=category, reminder_rules=(15,),
     )

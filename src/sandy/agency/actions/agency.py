@@ -1495,6 +1495,9 @@ class AgencyService:
         # When True, create_action may establish system/sandy authority.
         # Kernel/local fixtures set True; untrusted callers should leave False.
         self.allow_privileged_authority = allow_privileged_authority
+        # Kernel-owned runtimes set this to RECOVERING before store recovery.
+        # Standalone Agency fixtures remain READY-compatible for existing tests.
+        self.runtime_readiness = "READY"
         self._execution_lock = threading.RLock()
         self._wrap_capability_registration()
         # Additive Phase 6 planning boundary.  It delegates capability and
@@ -1502,6 +1505,17 @@ class AgencyService:
         from ..phase6 import Phase6ActionService
 
         self.phase6 = Phase6ActionService(self)
+
+    def set_runtime_readiness(self, status: str) -> None:
+        if status not in {"RECOVERING", "READY", "DEGRADED", "BLOCKED", "STOPPED"}:
+            raise AgencyError("invalid runtime readiness")
+        self.runtime_readiness = status
+
+    def _require_runtime_mutation_ready(self) -> None:
+        if self.runtime_readiness != "READY":
+            raise AgencyError(
+                f"runtime is not ready for mutation or dispatch: {self.runtime_readiness}"
+            )
 
     def _wrap_capability_registration(self) -> None:
         original = self.capabilities.create_capability
@@ -2168,6 +2182,7 @@ class AgencyService:
             return self._execute_action_unlocked(action_id)
 
     def _execute_action_unlocked(self, action_id: str) -> ActionOutcome:
+        self._require_runtime_mutation_ready()
         action = self._require_action(action_id)
         # Idempotency: return existing successful executed outcome.
         if action.status == "succeeded":

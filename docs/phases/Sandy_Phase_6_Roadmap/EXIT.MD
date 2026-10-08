@@ -3,7 +3,7 @@
 **Status:** Stage F Gate 3 officially closed by owner approval on 2026-10-09;
 this is not production authorization.
 
-Gate 4: `NOT_STARTED` / `NOT_AUTHORIZED`. Production deployment and live
+Gate 4: `IMPLEMENTED — OWNER SIGN-OFF PENDING`. Production deployment and live
 database replacement: `NOT_AUTHORIZED`.
 
 See `STAGE_C_ACCEPTANCE_REPORT.MD` for the implementation inventory, provider
@@ -159,3 +159,39 @@ These fields are intentionally separate from technical test results:
 | Gate 3 official closure approved | Project owner | 2026-10-09 | APPROVED | Limited to local VERIFY_TO_ALTERNATE guarantees |
 | Gate 4 implementation authorized | | | NOT_AUTHORIZED | |
 | Production deployment authorized | | | NOT_AUTHORIZED | |
+
+## 8. Gate 4 technical evidence — owner sign-off pending
+
+Gate 4 integrated implementation and repository validation are recorded in:
+
+- `GATE_4_RESTART_AGENCY_RECOVERY_PLAN.MD`
+- `GATE_4_ACCEPTANCE.MD`
+- `GATE_4_RUNBOOK.MD`
+
+Current technical status:
+
+```text
+Milestone 1: PASS
+Milestone 2: PASS
+Milestone 3: PASS
+Milestone 4: PASS — repository scope; live providers deferred
+Milestone 5: PASS — repository scope
+Gate 4 technical recommendation: READY_FOR_OWNER_REVIEW_WITH_LIMITATIONS
+Gate 4 owner sign-off: PENDING
+Gate 5: NOT_STARTED / NOT_AUTHORIZED
+Production deployment: NOT_AUTHORIZED
+Live database replacement: NOT_AUTHORIZED
+```
+
+Evidence commands and current results:
+
+```text
+Gate 4 focused suite: 16 passed
+100-cycle restart/crash-release harness: PASS
+Full repository regression: 1075 passed, 8 skipped
+```
+
+The eight skipped tests remain the previously documented live provider/model
+tests. Physical power-loss behavior remains `NOT_TESTED`; Windows-native
+filesystem/provider validation remains `EXTERNALLY_DEFERRED`; deferred Phase 4
+native acceptance is unchanged. These limitations are not owner sign-off.

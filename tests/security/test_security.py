@@ -667,6 +667,7 @@ def test_principal_status_survives_restart(data_dir: Path) -> None:
         SYSTEM_PRINCIPAL_ID, "principal-persist", "revoked"
     )
     policy_version = k1.security.get_policy().version
+    k1.shutdown()
 
     k2 = create_kernel(config=config, model=MockModel())
     principal = k2.security.get_principal("principal-persist")
@@ -681,6 +682,7 @@ def test_security_events_survive_restart(data_dir: Path) -> None:
     k1 = create_kernel(config=config, model=MockModel())
     k1.security.authorize(USER_PRINCIPAL_ID, "read", "memory", correlation_id="c-r")
     count1 = len(k1.security.list_security_events(limit=None))
+    k1.shutdown()
 
     k2 = create_kernel(config=config, model=MockModel())
     count2 = len(k2.security.list_security_events(limit=None))

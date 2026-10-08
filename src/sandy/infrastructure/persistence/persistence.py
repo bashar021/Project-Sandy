@@ -322,6 +322,8 @@ class PersistenceService:
         self.last_integrity: IntegrityReport | None = None
         self.last_backup: BackupResult | None = None
         self._initialized = False
+        self._runtime_lock_descriptor: int | None = None
+        self.runtime_readiness = "STARTING"
 
     def _fault(self, point: str) -> None:
         if self.fault_injector is not None:
@@ -349,6 +351,9 @@ class PersistenceService:
         """Mark a new runtime instance active; detect prior interrupted shutdown."""
         if not self._initialized:
             self.initialize()
+
+        self._acquire_runtime_lock()
+        self.runtime_readiness = "RECOVERING"
 
         integrity = self.check_integrity(require_domain_tables=False)
         self.last_integrity = integrity
@@ -456,6 +461,8 @@ class PersistenceService:
             runtime_id=runtime_id,
         )
         if recovery_status == "failed":
+            self.runtime_readiness = "BLOCKED"
+            self._release_runtime_lock()
             raise PersistenceError(
                 "Persistence recovery failed integrity checks: "
                 + "; ".join(errors or ["unknown"])
@@ -464,6 +471,8 @@ class PersistenceService:
 
     def end_runtime(self, *, clean: bool = True) -> None:
         if self.current_runtime is None:
+            self.runtime_readiness = "STOPPED"
+            self._release_runtime_lock()
             return
         status = "clean_shutdown" if clean else "interrupted"
         shutdown_at = _now()
@@ -491,6 +500,40 @@ class PersistenceService:
             sandy_version=self.current_runtime.sandy_version,
             schema_version=self.current_runtime.schema_version,
         )
+        self.runtime_readiness = "STOPPED"
+        self._release_runtime_lock()
+
+    def _acquire_runtime_lock(self) -> None:
+        """Own the local Sandy data root for one process lifetime."""
+        if self._runtime_lock_descriptor is not None:
+            raise PersistenceError("Sandy runtime ownership is already held")
+        if fcntl is None:
+            raise PersistenceError("runtime ownership requires a supported local advisory lock")
+        lock_path = self.config.data_dir / ".sandy-runtime.lock"
+        self._reject_symlink_components(lock_path)
+        self.config.data_dir.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._runtime_lock_descriptor = descriptor
+        except OSError as exc:
+            os.close(descriptor)
+            raise PersistenceError("Sandy data directory is already owned or unsupported") from exc
+
+    def _release_runtime_lock(self) -> None:
+        descriptor = self._runtime_lock_descriptor
+        self._runtime_lock_descriptor = None
+        if descriptor is None:
+            return
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+    def set_runtime_readiness(self, status: str) -> None:
+        if status not in {"RECOVERING", "READY", "DEGRADED", "BLOCKED", "STOPPED"}:
+            raise PersistenceError("invalid runtime readiness")
+        self.runtime_readiness = status
 
     # ------------------------------------------------------------------
     # Schema / migrations

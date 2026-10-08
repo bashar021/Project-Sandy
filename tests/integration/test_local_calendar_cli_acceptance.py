@@ -2,6 +2,7 @@ from src.sandy.interfaces.cli.phase4 import handle_phase4_request
 
 
 def test_calendar_chat_create_query_update_delete_and_cancel(kernel):
+    kernel.start()
     proposal = handle_phase4_request(
         kernel, "add event Project review on 2026-10-10 at 14:00 for 60 minutes"
     )
@@ -34,6 +35,7 @@ def test_calendar_chat_reminder_lifecycle(kernel):
 
 
 def test_operational_health_cli_is_read_only(kernel):
+    kernel.start()
     response = handle_phase4_request(kernel, "health")
     assert "Sandy operational health:" in response
     assert "persistence:" in response

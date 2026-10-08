@@ -22,7 +22,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from src.sandy.infrastructure.persistence.state import SandyState
@@ -485,6 +485,7 @@ class ExecutionAttempt:
     provider_response_reference: str | None = None
     error_class: str | None = None
     redacted_error: str | None = None
+    recovery_decision: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -680,6 +681,11 @@ class Phase6PlanStore:
 
     def __init__(self, state: SandyState) -> None:
         self.state = state
+        self._runtime_fence: Callable[[Any], None] | None = None
+
+    def set_runtime_fence(self, fence: Callable[[Any], None] | None) -> None:
+        """Install an atomic transaction-boundary runtime-generation fence."""
+        self._runtime_fence = fence
 
     def initialize(self) -> None:
         self.state.execute(
@@ -805,6 +811,18 @@ class Phase6PlanStore:
                 plan_id TEXT NOT NULL,
                 attempt_id TEXT NOT NULL,
                 state TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        self.state.execute(
+            """
+            CREATE TABLE IF NOT EXISTS phase6_recovery_decisions (
+                recovery_key TEXT PRIMARY KEY,
+                attempt_id TEXT NOT NULL,
+                prior_state TEXT NOT NULL,
+                decision_state TEXT NOT NULL,
                 payload TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
@@ -1039,6 +1057,8 @@ class Phase6PlanStore:
         """Atomically reserve idempotency and write dispatch/attempt records."""
 
         with self.state.transaction() as connection:
+            if self._runtime_fence is not None:
+                self._runtime_fence(connection)
             existing = connection.fetch_one(
                 "SELECT dispatch_id, state, attempt_number, payload FROM phase6_dispatches "
                 "WHERE idempotency_key = ?",
@@ -1169,6 +1189,8 @@ class Phase6PlanStore:
         if new_state not in ATTEMPT_STATES:
             raise Phase6Error(f"invalid execution attempt state: {new_state}")
         with self.state.transaction() as connection:
+            if self._runtime_fence is not None:
+                self._runtime_fence(connection)
             row = connection.fetch_one(
                 "SELECT payload FROM phase6_execution_attempts WHERE attempt_id = ?",
                 (attempt_id,),
@@ -1216,7 +1238,7 @@ class Phase6PlanStore:
             return ExecutionAttempt(**current_payload)
 
     def recover_after_restart(self) -> list[ExecutionAttempt]:
-        """Make interrupted dispatches explicit before any future invocation."""
+        """Make interrupted dispatches explicit once, transactionally."""
 
         rows = self.state.fetch_all(
             "SELECT attempt_id, payload FROM phase6_execution_attempts "
@@ -1226,26 +1248,65 @@ class Phase6PlanStore:
         for attempt_id, raw_payload in rows:
             payload = json.loads(raw_payload)
             current = payload["state"]
-            if current in {"dispatch_reserved", "invoking"}:
-                recovered.append(
-                    self.transition_attempt(
-                        attempt_id,
-                        "ambiguous",
-                        expected_state=current,
-                        error_class="ProcessRestart",
-                        redacted_error="Execution was interrupted before a trustworthy provider result was recorded.",
-                    )
+            decision = "ambiguous" if current in {"dispatch_reserved", "invoking"} else "reconciling"
+            semantic_decision = (
+                "BLOCKED_PRE_DISPATCH"
+                if current == "dispatch_reserved"
+                else "UNKNOWN_EXTERNAL_EFFECT"
+                if current == "invoking"
+                else "RECONCILIATION_REQUIRED"
+            )
+            recovery_key = f"restart-v1:{attempt_id}:{current}:{decision}"
+            with self.state.transaction() as connection:
+                existing = connection.fetch_one(
+                    "SELECT payload FROM phase6_recovery_decisions WHERE recovery_key=?",
+                    (recovery_key,),
                 )
-            else:
-                recovered.append(
-                    self.transition_attempt(
-                        attempt_id,
-                        "reconciling",
-                        expected_state=current,
-                        error_class="ProcessRestart",
-                        redacted_error="Provider response existed but verification was interrupted.",
-                    )
+                if existing is not None:
+                    recovered.append(ExecutionAttempt(**json.loads(existing[0])))
+                    continue
+                current_row = connection.fetch_one(
+                    "SELECT payload FROM phase6_execution_attempts WHERE attempt_id=?",
+                    (attempt_id,),
                 )
+                if current_row is None:
+                    continue
+                current_payload = json.loads(current_row[0])
+                if current_payload["state"] != current:
+                    continue
+                current_payload.update(
+                    {
+                        "state": decision,
+                        "recovery_decision": semantic_decision,
+                        "last_transition_at": _now(),
+                        "error_class": "ProcessRestartPreDispatch" if current == "dispatch_reserved" else "ProcessRestart",
+                        "redacted_error": (
+                            "Execution was interrupted before a trustworthy provider result was recorded."
+                            if current == "dispatch_reserved"
+                            else "Execution was interrupted before a trustworthy provider result was recorded."
+                            if decision == "ambiguous"
+                            else "Provider response existed but verification was interrupted."
+                        ),
+                    }
+                )
+                connection.execute(
+                    "UPDATE phase6_execution_attempts SET state=?, payload=? WHERE attempt_id=? AND state=?",
+                    (decision, json.dumps(current_payload, ensure_ascii=False), attempt_id, current),
+                )
+                connection.execute(
+                    "UPDATE phase6_dispatches SET state=?, payload=? WHERE dispatch_id=? AND state=?",
+                    (
+                        decision,
+                        json.dumps({**current_payload, "dispatch_id": current_payload.get("dispatch_id")}, ensure_ascii=False),
+                        current_payload.get("dispatch_id"),
+                        current,
+                    ),
+                )
+                connection.execute(
+                    "INSERT INTO phase6_recovery_decisions VALUES (?, ?, ?, ?, ?, ?)",
+                    (recovery_key, attempt_id, current, decision, json.dumps(current_payload, ensure_ascii=False), _now()),
+                )
+                recovered.append(ExecutionAttempt(**current_payload))
         return recovered
 
     def save_verification(self, verification: VerificationRecord) -> None:
@@ -1274,17 +1335,20 @@ class Phase6PlanStore:
         return [VerificationRecord(**payload) for payload in payloads]
 
     def save_outcome(self, outcome: OutcomeRevision) -> None:
-        self.state.execute(
-            "INSERT INTO phase6_outcome_revisions VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                outcome.outcome_revision_id,
-                outcome.plan_id,
-                outcome.previous_revision_id,
-                outcome.status,
-                json.dumps(outcome.to_dict(), ensure_ascii=False),
-                outcome.derived_at,
-            ),
-        )
+        with self.state.transaction() as connection:
+            if self._runtime_fence is not None:
+                self._runtime_fence(connection)
+            connection.execute(
+                "INSERT INTO phase6_outcome_revisions VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    outcome.outcome_revision_id,
+                    outcome.plan_id,
+                    outcome.previous_revision_id,
+                    outcome.status,
+                    json.dumps(outcome.to_dict(), ensure_ascii=False),
+                    outcome.derived_at,
+                ),
+            )
 
     def list_outcomes(self, plan_id: str) -> list[OutcomeRevision]:
         rows = self.state.fetch_all(
@@ -1303,17 +1367,20 @@ class Phase6PlanStore:
         return outcomes[-1] if outcomes else None
 
     def save_reconciliation(self, case: ReconciliationCase) -> None:
-        self.state.execute(
-            "INSERT OR REPLACE INTO phase6_reconciliation_cases VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                case.reconciliation_id,
-                case.plan_id,
-                case.attempt_id,
-                case.state,
-                json.dumps(case.to_dict(), ensure_ascii=False),
-                case.created_at,
-            ),
-        )
+        with self.state.transaction() as connection:
+            if self._runtime_fence is not None:
+                self._runtime_fence(connection)
+            connection.execute(
+                "INSERT OR REPLACE INTO phase6_reconciliation_cases VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    case.reconciliation_id,
+                    case.plan_id,
+                    case.attempt_id,
+                    case.state,
+                    json.dumps(case.to_dict(), ensure_ascii=False),
+                    case.created_at,
+                ),
+            )
 
     def save_compensation(self, record: CompensationRecord) -> None:
         self.state.execute(
@@ -2084,6 +2151,10 @@ class Phase6ActionService:
         Stage 5 owns postcondition verification and success promotion.
         """
 
+        if getattr(self.agency, "runtime_readiness", "READY") != "READY":
+            raise Phase6Error(
+                f"runtime is not ready for mutation or dispatch: {self.agency.runtime_readiness}"
+            )
         if plan.status in {"invalidated", "expired"}:
             raise Phase6Error(f"plan cannot execute in status {plan.status}")
         if canonical_digest(plan.canonical_payload()) != plan.plan_hash:
@@ -2508,6 +2579,10 @@ class Phase6ActionService:
     ) -> Phase6ExecutionResult:
         """Execute an undo only after separate exact-plan approval."""
 
+        if getattr(self.agency, "runtime_readiness", "READY") != "READY":
+            raise Phase6Error(
+                f"runtime is not ready for mutation or dispatch: {self.agency.runtime_readiness}"
+            )
         approval = self.store.latest_approval(compensation_plan.plan_id)
         if approval is None or approval.status != "approved":
             raise Phase6Error("compensation requires separate exact-plan approval")

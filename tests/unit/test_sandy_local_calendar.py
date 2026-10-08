@@ -47,6 +47,19 @@ def test_local_calendar_persists_query_and_categories(tmp_path):
     ) == []
 
 
+def test_local_calendar_create_replay_is_idempotent_and_conflicting_identity_fails(tmp_path):
+    service = _service(tmp_path)
+    event = _event(event_id="commit-before-response")
+    first = service.create_event(event)
+    replay = service.create_event(event)
+    assert replay == first
+    assert len(service.list_events(
+        start="2026-10-08T00:00:00+00:00", end="2026-10-09T00:00:00+00:00",
+    )) == 1
+    with pytest.raises(CalendarError, match="identity already committed"):
+        service.create_event(_event(event_id="commit-before-response", title="different"))
+
+
 def test_local_calendar_optimistic_versioning_and_soft_delete(tmp_path):
     service = _service(tmp_path)
     service.create_event(_event())

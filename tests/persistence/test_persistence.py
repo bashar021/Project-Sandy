@@ -59,6 +59,7 @@ def test_existing_database_migration_preserves_identity(data_dir: Path) -> None:
     identity = k1.identity.identity_id
     k1.memory.remember(memory_type="note", content="persist-me")
     assert k1.persistence.get_schema_version() == REQUIRED_SCHEMA_VERSION
+    k1.shutdown()
 
     k2 = create_kernel(config=config, model=MockModel())
     assert k2.identity.identity_id == identity
@@ -136,6 +137,9 @@ def test_interrupted_shutdown_detected(data_dir: Path) -> None:
     config = SandyConfig(data_dir=data_dir)
     k1 = create_kernel(config=config, model=MockModel())
     runtime_id = k1.persistence.current_runtime.runtime_id
+    # Model a process crash: durable runtime remains active, but the OS lock
+    # is released as the crashed process exits.
+    k1.persistence._release_runtime_lock()
 
     k2 = create_kernel(config=config, model=MockModel())
     recovery = k2.persistence.last_recovery

@@ -1,5 +1,18 @@
 # Phase 6 — Agency & Action Acceptance
 
+## Adapter scope decision
+
+The first calendar mutation acceptance target is a Sandy-owned local calendar.
+It must not depend on Apple Calendar, Google Calendar, Outlook, or another
+external calendar. External calendar synchronization and all email operations
+are deferred until provider-specific security and live-acceptance gates are
+completed.
+
+Email drafting remains Phase 5 preparation and is never evidence that email
+sending is available. Email send and delivery verification must be registered,
+authorized, approved, dispatched, verified, and reconciled through Agency
+before production approval.
+
 ## 1. Acceptance principle
 
 Phase 6 passes only when Sandy can prove both authorization and outcome. A

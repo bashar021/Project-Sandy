@@ -127,6 +127,17 @@ The following are not silently promoted by Phase 5 or Phase 6 evidence:
 - six live hardware acceptance gates;
 - native crash, cancellation, and termination evidence.
 
+## External adapter classification
+
+| Capability | Classification |
+|---|---|
+| Sandy-owned local calendar read/query | Candidate for repository validation |
+| Sandy-owned local calendar create/update/delete | Phase 6 planned; Agency-gated |
+| Email draft | Phase 5 preparation only |
+| Email send | EXTERNALLY_DEFERRED; unsupported until separately approved |
+| Email delivery verification | EXTERNALLY_DEFERRED |
+| Apple/Google/Outlook calendar integration | EXTERNALLY_DEFERRED |
+
 ## Final decision
 
 Phase 5 and Phase 6 repository implementation and automated acceptance are

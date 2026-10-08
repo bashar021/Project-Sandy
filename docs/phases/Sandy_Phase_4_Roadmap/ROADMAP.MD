@@ -6,6 +6,19 @@
 **Depends on:** Phase 1, Phase 2, Phase 3
 **Primary output:** evidence-backed temporary `CurrentSituationModel`
 
+## External adapter boundary decision
+
+Sandy's first calendar authority is a Sandy-owned local calendar. It is
+provider-neutral and must not depend on Apple Calendar, Google Calendar,
+Outlook, or another external calendar. Phase 4 may consume read-only evidence
+from this local calendar contract; calendar mutation remains a Phase 6 Agency
+operation.
+
+Email sending, delivery verification, and external calendar synchronization
+are not Phase 4 capabilities. They remain deferred until provider-specific
+security, credential, approval, verification, reconciliation, and live
+acceptance gates are completed.
+
 ## 1. Boundary
 
 Phase 4 adds Sandy's ability to represent and reason about what appears to be

@@ -9,7 +9,12 @@ from src.sandy.cognition.context.context import ContextService
 from src.sandy.cognition.context.observations import ContextObservationService
 from src.sandy.cognition.context.domains import ContextDomainService
 from src.sandy.cognition.context.filesystem import ReadOnlyFilesystemProvider
-from src.sandy.cognition.context.calendar import CalendarProviderRouter, CalendarService
+from src.sandy.cognition.context.calendar import (
+    CalendarProviderRouter,
+    CalendarService,
+    LocalCalendarAgencyExecutor,
+    LocalCalendarProvider,
+)
 from src.sandy.cognition.context.screen import MacOSScreenProvider, ScreenCaptureService
 from src.sandy.cognition.context.files import FileProviderRouter, FileService, LocalFileProvider
 from src.sandy.cognition.context.temporal import TemporalContextAdapter
@@ -379,7 +384,35 @@ def create_kernel(
     phase5.situation_provider = lambda: context_observations.current_situation(identity.identity_id)
     context_domains = ContextDomainService(context_observations)
     filesystem = ReadOnlyFilesystemProvider(context_domains)
-    calendar = CalendarService(CalendarProviderRouter())
+    calendar_router = CalendarProviderRouter()
+    calendar = CalendarService(calendar_router, state)
+    calendar_router.register(LocalCalendarProvider(state))
+    calendar.initialize()
+    # Sandy-owned default scopes; users can add further categories without
+    # changing the provider or temporal-context contracts.
+    calendar.register_local_calendar("personal", category="personal", display_name="Personal")
+    calendar.register_local_calendar("work", category="work", display_name="Work")
+    calendar_capability_id = "calendar.sandy.local.mutate"
+    if agency.get_capability(calendar_capability_id) is None:
+        agency.capabilities.create_capability(
+            calendar_capability_id,
+            "Modify Sandy local calendar",
+            description="Create, update, or cancel an event in Sandy's own calendar",
+            category="information",
+            risk_level="medium",
+            enabled=True,
+            requires_approval=True,
+            source="builtin",
+            input_schema={"operation": "string", "event_id": "string"},
+            supported_operations=["create", "update", "delete"],
+            limitations=["Sandy-owned calendar only", "exact approval required"],
+            provider="sandy-local",
+            health_status="available",
+        )
+    # Registration grants the user the ability to request this bounded
+    # capability; every mutation still requires exact Agency approval.
+    security.bootstrap_grant_capability_execute("user-primary", calendar_capability_id)
+    agency.register_executor(calendar_capability_id, LocalCalendarAgencyExecutor(calendar))
     screen = ScreenCaptureService(MacOSScreenProvider(), config.data_dir / "screen_artifacts")
     file_router = FileProviderRouter()
     file_router.register(LocalFileProvider(config.data_dir))

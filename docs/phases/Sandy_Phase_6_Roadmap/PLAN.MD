@@ -21,6 +21,28 @@ for capabilities whose authorization and execution do not depend on unverified
 screen, microphone, location, vision, or physical-sensor evidence. Those
 dependencies must fail closed and remain explicitly marked pending.
 
+## External communication and calendar decision
+
+Sandy's first calendar mutation capability will target a Sandy-owned local
+calendar authority. Create, update, and delete operations must use the
+existing Phase 6 Agency lifecycle and must not silently synchronize with Apple
+Calendar, Google Calendar, Outlook, or another external calendar.
+
+The following are explicitly deferred until a separate Phase 6 provider
+security review and live acceptance package is approved:
+
+| Capability | Status | Required gate |
+|---|---|---|
+| Sandy local calendar read/query | Candidate for repository validation | Scope, provenance, timezone, and persistence validation |
+| Sandy local calendar create/update/delete | Phase 6 planned | Exact approval, dispatch, verification, and recovery |
+| Email draft | Phase 5 preparation only | No external side effect; remains unsent |
+| Email send | Deferred | Registered provider, credential isolation, approval, verification, reconciliation |
+| Email delivery verification | Deferred | Provider evidence and independent verification contract |
+| Apple/Google/Outlook calendar integration | Deferred | OAuth/account security, tenant binding, mutation safety, live acceptance |
+
+Memory, drafts, observations, and model output cannot authorize these
+operations. Unsupported or unvalidated adapters must fail closed.
+
 Phase 6 implements:
 
 ```text

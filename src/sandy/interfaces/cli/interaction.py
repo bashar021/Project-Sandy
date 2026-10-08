@@ -849,15 +849,15 @@ class InteractionService:
                 if phase5_override is None:
                     phase5_override = self.phase5_service.untrusted_transcript_response(normalized_text)
                 if phase5_override is None:
-                    sanitized = self.phase5_service.sanitize_model_claims(turn.response)
-                    if sanitized != turn.response:
-                        phase5_override = sanitized
-                if phase5_override is None:
                     explanation = self.phase5_service.explanation_fallback(
                         normalized_text, turn.response
                     )
                     if explanation is not None:
                         phase5_override = explanation
+                if phase5_override is None:
+                    sanitized = self.phase5_service.sanitize_model_claims(turn.response)
+                    if sanitized != turn.response:
+                        phase5_override = sanitized
                 if phase5_override is None and phase5_plan is not None:
                     concise = self.phase5_service.enforce_concise(turn.response, phase5_plan)
                     if concise != turn.response:

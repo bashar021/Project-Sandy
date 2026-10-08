@@ -102,3 +102,21 @@ they must not be closed by mocks or by treating a model response as evidence.
 | Real microphone/transcription voice ingress | Phase 5 voice gate | Pending | Verify that real audio is marked trusted only through the configured trust path; overheard/imported speech must remain non-authoritative. |
 | Provider restart/recovery during Phase 5 | Phase 4/5 live gate | Pending | Stop or revoke a real provider, verify safe degradation and stale invalidation, then recover it and verify fresh evidence is used. |
 | Hardware-backed physical observation acceptance | Phase 4 live gate | Optional pending | Run only when real sensors/devices are available; observation must never create physical execution authority. |
+
+## Sandy-owned calendar deferred extensions
+
+The local calendar core, CLI integration, Agency approval path, basic reminder
+rules, and acceptance tests are complete for the current scope. The following
+items are intentionally deferred and must not be represented as completed:
+
+| Item | Owner | Status | Boundary |
+| --- | --- | --- | --- |
+| Background OS notifications and snooze handling | Calendar notification phase | Deferred | Requires a separate notification provider, delivery policy, permission handling, and recovery tests. |
+| Full recurring-event expansion | Calendar recurrence phase | Deferred | Store recurrence metadata only until a single authoritative occurrence-expansion design is approved. |
+| Rich conflict-resolution UI | Calendar interaction phase | Deferred | Current optimistic version conflicts fail safely; do not silently merge competing edits. |
+| Calendar-specific backup/restore acceptance | Calendar reliability phase | Deferred | Shared SQLite backup/restore exists; add calendar-specific evidence and interrupted-write scenarios later. |
+| Optional external calendar integrations | Phase 6 provider/security phase | Deferred | Apple, Google, Microsoft, ICS mutation, OAuth, and other external adapters require separate security and Agency review. |
+
+Do not implement these items in the current calendar slice. Preserve local
+calendar behavior and do not add external providers or background notification
+side effects without a new approved task.

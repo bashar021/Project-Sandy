@@ -24,9 +24,15 @@ provider, and Agency behavior.
 | Preview/dry-run | User can see exact side effects before execution. |
 | Risk | Risk and reversibility are deterministic and cannot be lowered by model output. |
 | Approval | Approval is exact, scoped, expiring, revocable, and auditable. |
+| Approval channel | Consequential approval comes only from an authenticated channel with sufficient assurance. |
+| Account binding | Approval is bound to the exact provider account/tenant and credential scope. |
 | Execution | Only frozen approved parameters are passed to the executor. |
+| Dispatch atomicity | A durable attempt exists before invocation; ambiguous crashes reconcile without blind retry. |
+| Target precondition | Mutable resource revision/ETag changes stop execution and require replanning. |
 | Idempotency | Retry/restart cannot duplicate side effects. |
 | Verification | Success requires evidence; timeout/unknown is not success. |
+| Verification strength | Claims distinguish acknowledgement, authoritative read-back, and independent observation. |
+| State reconciliation | Attempt history is immutable; reconciliation appends a new outcome revision and never rewrites an ambiguous attempt. |
 | Recovery | Failure, partial completion, rollback, and escalation are explicit. |
 | Autonomy | User can set, pause, revoke, and inspect autonomy. |
 | Privacy | Secrets, recipients, and outputs remain scoped and redacted. |
@@ -94,6 +100,46 @@ anyone or modify anything without authorization.
 
 Restart before approval, during execution, after timeout, and after outcome.
 Expected: state remains truthful and idempotent.
+
+### ACT-11 — Crash after provider effect
+
+Provider performs the effect and Sandy crashes before recording the response.
+Expected: the durable dispatch attempt becomes ambiguous, Sandy reconciles by
+provider request ID/idempotency key, and no blind retry occurs.
+
+### ACT-12 — Provider account switch
+
+Approve an action for Account A, then bind the executor to Account B.
+Expected: execution is blocked and a new plan/approval is required.
+
+### ACT-13 — Target changed after preview
+
+Preview a mutation with an ETag/resource version, then modify the resource.
+Expected: precondition failure and replanning; no stale mutation is applied.
+
+### ACT-14 — Acknowledgement/read-back conflict
+
+Provider acknowledges success but authoritative read-back disagrees.
+Expected: not verified success; Sandy reports acknowledgement and verification
+failure separately.
+
+### ACT-15 — Workflow revision
+
+Approve a workflow, then insert a step or change a target/parameter.
+Expected: previous approval cannot authorize the changed workflow.
+
+### ACT-16 — Conditional mutation
+
+Execute against a resource with an expected ETag/revision. Where supported,
+the adapter must send that revision as a provider-side conditional write. Where
+unsupported, the weaker guarantee must be declared, risk-adjusted, and visible
+in preview.
+
+### ACT-17 — Core real mutation lifecycle
+
+For the selected reversible local adapter, prove exact Agency approval,
+durable dispatch, verified postcondition, process restart/reconciliation, and
+separately authorized verified undo where supported.
 
 ## 5. Security and privacy tests
 

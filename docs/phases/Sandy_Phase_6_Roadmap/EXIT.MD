@@ -71,14 +71,19 @@ Sandy: Goodbye.
 | Preview/dry-run | ☐ | no-side-effect evidence |
 | Risk policy | ☐ | risk matrix |
 | Exact approval | ☐ | approval hash/audit |
+| Approval channel/account binding | ☐ | channel assurance and account-switch tests |
 | Executor lifecycle | ☐ | execution records |
+| Durable dispatch/crash window | ☐ | ambiguous-attempt reconciliation evidence |
+| Target preconditions | ☐ | ETag/resource-version failure test |
 | Idempotency/retry | ☐ | duplicate-prevention tests |
-| Verification | ☐ | postcondition evidence |
+| Verification | ☐ | acknowledgement/read-back/independent evidence matrix |
+| Outcome reconciliation | ☐ | immutable attempt plus appended authoritative outcome revision |
 | Timeout/recovery | ☐ | failure report |
 | Workflow | ☐ | partial/resume tests |
 | Autonomy controls | ☐ | pause/revoke tests |
 | Privacy/security | ☐ | security output |
 | Manual trail | ☐ | saved transcript |
+| Real reversible mutation | ☐ | approval, dispatch, verification, restart/reconciliation, and undo evidence |
 
 ## 5. Capability statement after a pass
 

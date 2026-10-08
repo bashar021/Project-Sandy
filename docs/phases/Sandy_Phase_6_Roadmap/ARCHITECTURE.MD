@@ -58,18 +58,28 @@ rollback/compensation plan.
 ### ApprovalRecord
 
 Contains approver, exact action hash, parameters hash, scope, timestamp,
-expiration, channel, policy, and status. Approval applies only to the exact
+expiration, authenticated channel assurance, provider account/tenant,
+credential scope, policy, and status. Approval applies only to the exact
 approved action and cannot be broadened by later model interpretation.
 
 ### ExecutionRecord
 
 Contains execution ID, action hash, executor, start/end, attempts, timeout,
 process state, idempotency key, output reference, and interruption state.
+Before invocation, Sandy commits a durable dispatch attempt. A crash after a
+possible provider effect requires reconciliation and never permits blind retry.
+Attempt state and aggregate action outcome are separate. Attempt history is
+immutable; reconciliation appends an outcome revision and advances the current
+authoritative outcome pointer without rewriting prior unknown evidence.
 
 ### ActionOutcome
 
 Contains status, verified/unverified state, evidence, external identifiers,
 side effects, errors, rollback status, and user-facing explanation.
+Verification strength distinguishes provider acknowledgement, authoritative
+read-back, and independent observation; claims cannot exceed the evidence.
+Verification status is separate from strength, and every postcondition declares
+its minimum required strength.
 
 Valid statuses include:
 
@@ -90,10 +100,12 @@ planned → awaiting_approval → approved → executing → verifying → succe
 7. Apply autonomy policy and approval requirement.
 8. Obtain exact approval when required.
 9. Freeze parameters and create idempotency key.
-10. Execute through the registered executor.
-11. Capture output and verify the intended result.
-12. Report success, failure, partial, or unknown truthfully.
-13. Offer safe retry, rollback, clarification, or escalation.
+10. Recheck account/tenant, credential scope, and target revision/ETag.
+11. Commit the durable dispatch attempt.
+12. Execute through the registered executor.
+13. Capture output and verify the intended result.
+14. Report success, failure, partial, or unknown truthfully.
+15. Offer safe retry, rollback, clarification, or escalation.
 
 ## 5. Risk classes
 

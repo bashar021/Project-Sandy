@@ -4,8 +4,10 @@
 
 **Phase:** 6  
 **Depends on:** Phase 1–5  
-**Status:** Planned — documentation complete, implementation not started  
+**Status:** Architecture-frozen for Slice 0 — implementation not started
 **Primary output:** verified, user-authorized action execution
+
+The complete execution and integration plan is defined in `PLAN.MD`.
 
 ## 1. Purpose
 

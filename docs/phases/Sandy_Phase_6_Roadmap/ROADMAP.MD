@@ -1,12 +1,17 @@
 # Phase 6 — Agency & Action Roadmap
 
-**Status:** Planned — implementation not started  
+**Status:** Architecture-frozen for Slice 0 — implementation not started
 **Depends on:** Phase 1–5  
 **Primary output:** verified authorized action execution
 
 **Technical design authority:** `TECH_DESIGN.MD`  
 **Implementation handoff:** use fake executors before live adapters and preserve
 exact action hashes through every stage.
+
+**Detailed implementation authority:** `PLAN.MD` consolidates feature scope,
+domain contracts, technical design, stage sequencing, integration, security,
+testing, deliverables, and closure requirements. Implementers must review it
+before beginning a stage.
 
 ## Reuse boundary
 
@@ -93,6 +98,11 @@ communication layer.
 - interruption/restart state;
 - executor isolation;
 - output capture and sensitive-output handling.
+- durable dispatch record committed before provider invocation;
+- provider account/tenant and credential scope binding;
+- target revision/ETag preconditions where supported.
+- provider-side conditional writes where supported; weaker guarantees are
+  disclosed and risk-adjusted.
 
 ### Acceptance
 
@@ -102,6 +112,9 @@ communication layer.
 - retry does not duplicate a side effect;
 - process restart preserves truthful state;
 - executor failure is isolated from Sandy identity and memory.
+- crash after provider effect triggers reconciliation, never blind retry.
+- changed provider account or target revision blocks execution and requires a
+  new plan where material.
 
 ## Stage 5 — Verification and outcome truthfulness
 
@@ -112,6 +125,8 @@ communication layer.
 - external identifier capture;
 - success/failure/partial/unknown outcome;
 - evidence references;
+- verification strength: provider acknowledgement, authoritative read-back, or
+  independent observation;
 - user-facing explanation;
 - false-success prevention;
 - outcome memory proposal through Phase 3 rules.
@@ -123,6 +138,7 @@ communication layer.
 - partial result is reported as partial;
 - failed action is not remembered as completed;
 - outcome facts are saved only through durable-memory controls.
+- user-facing claims never exceed the available verification strength.
 
 ## Stage 6 — Recovery, compensation, and undo
 
@@ -145,12 +161,32 @@ communication layer.
 - rollback success is independently verified;
 - user receives next safe options.
 
-## Stage 7 — Multi-step workflows
+## Stage 7 — First bounded real adapter
+
+### Build
+
+- one read-only provider adapter;
+- one reversible local mutation adapter;
+- provider account/tenant and credential binding;
+- adapter-specific idempotency, reconciliation, verification, and recovery;
+- live capability/provider matrix and acceptance transcript.
+
+### Acceptance
+
+- fake-executor parity passes first;
+- provider crash window reconciles without duplicate effect;
+- provider acknowledgement is not misreported as verified completion;
+- account/tenant switch invalidates the plan;
+- target revision change fails its precondition.
+- reversible mutation proves approval, dispatch, verification,
+  restart/reconciliation, and separately authorized undo where supported.
+
+## Stage 8 — Bounded workflows
 
 ### Build
 
 - action dependency graph;
-- sequential and parallel steps;
+- bounded sequential steps;
 - checkpoint and approval between risky steps;
 - per-step and aggregate risk;
 - partial completion;
@@ -160,12 +196,17 @@ communication layer.
 ### Acceptance
 
 - one approved workflow cannot expand its scope silently;
+- dynamic steps, targets, parameters, or increased aggregate risk invalidate
+  affected approval;
 - a newly risky step pauses for approval;
 - completed steps are not repeated without idempotency;
 - partial outcome identifies every step;
 - resume uses current verified state, not stale assumptions.
 
-## Stage 8 — Proactive proposals and autonomy controls
+Parallel DAG scheduling remains advanced expansion unless a concrete accepted
+use case makes it necessary.
+
+## Stage 9 — Proposal-only proactive integration and autonomy controls
 
 ### Build
 
@@ -186,20 +227,8 @@ communication layer.
 - stale context does not trigger action;
 - proposals do not become memories or approvals automatically.
 
-## Stage 9 — Real adapter integration
-
-### Build
-
-- one read-only adapter;
-- one reversible local adapter;
-- one communication adapter behind Phase 5;
-- capability health and provider matrix;
-- secrets and credential scope;
-- adapter failure isolation;
-- audit and redaction.
-
-Start with simulated executors. A real adapter is not accepted until its fake
-executor and failure tests pass.
+Standing autonomous execution and complex recurring approvals are deferred
+unless an explicit use case and closure-contract amendment approve them.
 
 ## Stage 10 — Integration and closure
 

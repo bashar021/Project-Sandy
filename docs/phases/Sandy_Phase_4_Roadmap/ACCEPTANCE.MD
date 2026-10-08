@@ -5,13 +5,14 @@
 **Phase:** 4  
 **Name:** Context & Perception  
 **Project:** Sandy  
-**Status:** Partially closed — repository implementation and automated acceptance passed; live-provider gates remain open.
+**Status:** `PHASE 4 — IMPLEMENTATION PARTIAL / FINAL ACCEPTANCE DEFERRED`
 **Depends On:** Phase 1, Phase 2, Phase 3  
 **Primary Acceptance Target:** Current Situation Model
 
 ## Current closure state
 
-Phase 4 is partially closed. The following are accepted in the repository:
+Phase 4 is partially implemented. The following repository work is accepted
+as implementation evidence, but the final Phase 4 acceptance remains open:
 
 | Area | Status |
 | --- | --- |
@@ -26,7 +27,7 @@ Phase 4 is partially closed. The following are accepted in the repository:
 | Audio/speech boundary | PASS — real microphone/speech provider pending |
 | Physical observation boundary | PASS — hardware optional |
 | Deterministic fusion and scope isolation | PASS |
-| Full automated regression | PASS — 831 passed, 4 skipped at last full run |
+| Full automated regression | PASS — 987 passed, 8 skipped on 2026-10-08 |
 
 The following remain OPEN and must not be marked passed from skipped tests:
 
@@ -37,8 +38,17 @@ The following remain OPEN and must not be marked passed from skipped tests:
 - physical-device acceptance when hardware is available;
 - live provider restart/recovery acceptance.
 
-These open items are external-environment gates, not missing Phase 4
-repository contracts.
+These open items remain acceptance requirements. Some are external-environment
+gates and Windows Graphics Capture is also an implementation gap; neither may
+be represented as satisfied by a mock, skipped test, or GDI behavior.
+
+The complete deferred register is in
+`PHASE_4_DEFERRED_WORK_REGISTER.MD`.
+
+Slice 7 hardening evidence is recorded in
+`SLICE_7_FINAL_SECURITY_HARDENING.MD`. The repository status is not a full
+Phase 4 acceptance because skipped/live-provider and Windows-native tests are
+not passes.
 
 ## Verification split: chat versus structured/live acceptance
 

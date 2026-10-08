@@ -34,6 +34,7 @@ class ScreenCaptureRequest:
     target: str = "all"
     display: int | None = None
     window_id: int | None = None
+    approved_device_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.target == "current_window":
@@ -44,6 +45,10 @@ class ScreenCaptureRequest:
             raise ScreenCaptureError("display capture requires a positive display number")
         if self.target == "window" and (self.window_id is not None and self.window_id < 0):
             raise ScreenCaptureError("window_id must not be negative")
+        if any(not isinstance(item, str) or not item.strip() for item in self.approved_device_ids):
+            raise ScreenCaptureError("approved_device_ids must contain non-empty identifiers")
+        if len(set(self.approved_device_ids)) != len(self.approved_device_ids):
+            raise ScreenCaptureError("approved_device_ids must be unique")
 
 
 @dataclass(frozen=True)
@@ -90,7 +95,7 @@ class ScreenCaptureService:
         self.artifact_dir = artifact_dir.resolve()
         self.artifact_dir.mkdir(parents=True, exist_ok=True)
 
-    def capture(self, request: ScreenCaptureRequest, *, captured_at: str) -> ScreenArtifact:
+    def capture(self, request: ScreenCaptureRequest, *, captured_at: str, operation_id: str | None = None) -> ScreenArtifact:
         status = self.provider.permission_status()
         if status != ScreenProviderStatus.AVAILABLE:
             raise ScreenCaptureError(f"screen capture unavailable: permission status is {status}")
@@ -99,10 +104,20 @@ class ScreenCaptureService:
             artifact_path.relative_to(self.artifact_dir)
         except ValueError as exc:  # defensive invariant
             raise ScreenCaptureError("artifact path escaped the capture directory") from exc
-        self.provider.capture(request, artifact_path)
-        if not artifact_path.is_file() or artifact_path.stat().st_size == 0:
-            raise ScreenCaptureError("screen provider did not produce a complete artifact")
-        width, height = validate_png(artifact_path)
+        try:
+            if operation_id is not None and getattr(self.provider, "supports_operation_id", False):
+                self.provider.capture(request, artifact_path, operation_id=operation_id)  # type: ignore[call-arg]
+            else:
+                self.provider.capture(request, artifact_path)
+            if not artifact_path.is_file() or artifact_path.stat().st_size == 0:
+                raise ScreenCaptureError("screen provider did not produce a complete artifact")
+            width, height = validate_png(artifact_path)
+        except Exception:
+            try:
+                artifact_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         return ScreenArtifact(
             uuid4().hex, artifact_path, self.provider.provider_id, request.target,
             captured_at, width=width, height=height,
@@ -114,13 +129,15 @@ class MacOSScreenProvider:
     """Real macOS provider using the OS screencapture utility."""
 
     provider_id = "macos-screen"
+    supports_operation_id = True
+    _active_processes: dict[str, subprocess.Popen[str]] = {}
 
     def permission_status(self) -> str:
         if sys.platform != "darwin" or shutil.which("screencapture") is None:
             return ScreenProviderStatus.UNAVAILABLE
         return ScreenProviderStatus.AVAILABLE
 
-    def capture(self, request: ScreenCaptureRequest, output_path: Path) -> None:
+    def capture(self, request: ScreenCaptureRequest, output_path: Path, *, operation_id: str | None = None) -> None:
         if self.permission_status() != "available":
             raise ScreenCaptureError("macOS screen capture is unavailable or permission was denied")
         command = ["screencapture", "-x"]
@@ -132,12 +149,36 @@ class MacOSScreenProvider:
             command.extend(["-l", str(request.window_id)])
         command.append(str(output_path))
         try:
-            completed = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if operation_id:
+                self._active_processes[operation_id] = process
+            stdout, stderr = process.communicate(timeout=30)
+            completed = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.wait(timeout=5)
             raise ScreenCaptureError("macOS screen capture failed") from exc
+        except OSError as exc:
+            raise ScreenCaptureError("macOS screen capture failed") from exc
+        finally:
+            if operation_id:
+                self._active_processes.pop(operation_id, None)
         if completed.returncode != 0:
             diagnostic = (completed.stderr or completed.stdout or "").lower()
             if request.target == "display":
                 raise ScreenCaptureError(f"display {request.display} is unavailable")
             status = ScreenProviderStatus.PERMISSION_DENIED if "permission" in diagnostic or "denied" in diagnostic else ScreenProviderStatus.FAILED
             raise ScreenCaptureError(f"macOS screen capture failed: {status}")
+
+    def cancel(self, operation_id: str) -> bool:
+        process = self._active_processes.get(operation_id)
+        if process is None:
+            return False
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        return process.poll() is not None

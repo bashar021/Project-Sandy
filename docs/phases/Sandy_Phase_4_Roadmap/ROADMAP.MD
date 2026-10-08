@@ -2,7 +2,7 @@
 
 ## Scope-corrected implementation roadmap
 
-**Status:** Planned — ready after Phase 3 reuse review
+**Status:** Implementation partial — final native-provider acceptance deferred
 **Depends on:** Phase 1, Phase 2, Phase 3
 **Primary output:** evidence-backed temporary `CurrentSituationModel`
 
@@ -35,6 +35,17 @@ These completed Phase 3 authorities are dependencies, not Phase 4 tasks:
 
 Phase 4 must not add a replacement memory store, graph store, retrieval
 engine, identity system, approval system, or provider architecture.
+
+## Deferred continuation decision
+
+The repository-owned Phase 4 contracts, deterministic tests, and provider
+boundaries may support subsequent development. Native-provider closure is
+deferred until the Windows Graphics Capture implementation, Windows build
+validation, macOS lifecycle verification, and six live hardware gates are
+available. See `PHASE_4_DEFERRED_WORK_REGISTER.MD`.
+
+Later work must fail closed when a deferred provider is unavailable and must
+not claim live evidence from a fake or simulated adapter.
 
 ## 3. Deferred from Phase 4
 

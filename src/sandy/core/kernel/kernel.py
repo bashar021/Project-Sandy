@@ -19,6 +19,10 @@ from src.sandy.cognition.context.visual import VisionProviderRouter, VisualObser
 from src.sandy.cognition.context.audio import AudioObservationService, AudioProviderRouter
 from src.sandy.cognition.context.physical import PhysicalObservationService
 from src.sandy.cognition.context.fusion import FusionService
+from src.sandy.cognition.context.permission_settings import PermissionConfig, PermissionPolicyService
+from src.sandy.cognition.context.device_manager import DeviceInventoryService
+from src.sandy.cognition.context.acquisition import SensorAcquisitionService
+from src.sandy.providers.platforms.fake import FakePlatformAdapter
 from src.sandy.cognition.context.conversation import ConversationStore
 from src.sandy.cognition.context.conversation_service import ConversationService
 from src.sandy.cognition.context.assembly import ContextAssembler, ContextAssemblyLimits
@@ -97,6 +101,8 @@ class SandyKernel:
         audio: AudioObservationService,
         physical: PhysicalObservationService,
         fusion: FusionService,
+        permission_policy: PermissionPolicyService,
+        acquisition: SensorAcquisitionService,
     ) -> None:
         self.config = config
         self.identity = identity
@@ -133,6 +139,8 @@ class SandyKernel:
         self.session_service = interfaces
         self.interaction = interaction
         self.interaction_service = interaction
+        self.permission_policy = permission_policy
+        self.acquisition = acquisition
         self.phase5 = phase5
         self.security = security
         self.security_service = security
@@ -384,6 +392,20 @@ def create_kernel(
     audio = AudioObservationService(AudioProviderRouter(), context_domains)
     physical = PhysicalObservationService(context_domains)
     fusion = FusionService()
+    permission_config = (
+        PermissionConfig.from_json_file(config.permission_policy_file)
+        if config.permission_policy_file is not None
+        else PermissionConfig()
+    )
+    permission_policy = PermissionPolicyService(state, security, permission_config)
+    simulated_platform = FakePlatformAdapter()
+    acquisition = SensorAcquisitionService(
+        simulated_platform,
+        DeviceInventoryService(simulated_platform),
+        permission_policy,
+        security,
+        context_observations,
+    )
     context_observations.register_source(
         source_id="filesystem", source_kind="filesystem", scope=identity.identity_id
     )
@@ -488,6 +510,8 @@ def create_kernel(
         audio=audio,
         physical=physical,
         fusion=fusion,
+        permission_policy=permission_policy,
+        acquisition=acquisition,
     )
     # Exposed for inspection and tests; WorldStore remains the entity authority.
     kernel.knowledge_graph = knowledge_graph

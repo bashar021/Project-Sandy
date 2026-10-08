@@ -16,6 +16,11 @@ local development by `docs/phases/PRE_PHASE_6_READINESS_REPORT.md`
 **Primary result:** Sandy can execute only registered and authorized actions,
 verify the external result, recover safely, and report truthfully.
 
+Phase 4 native-provider acceptance is deferred. Phase 6 work may proceed only
+for capabilities whose authorization and execution do not depend on unverified
+screen, microphone, location, vision, or physical-sensor evidence. Those
+dependencies must fail closed and remain explicitly marked pending.
+
 Phase 6 implements:
 
 ```text

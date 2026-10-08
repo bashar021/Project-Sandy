@@ -14,7 +14,14 @@ from .communication import (
     create_draft,
 )
 from .contracts import InteractionIntent, classify_interaction, route_interaction, select_response_mode
-from .presentation import PresentationPlan, PresentationResolver, TrustedSituationAdapter, context_signal_from_snapshot
+from .presentation import (
+    AttentionState,
+    ContextFreshness,
+    PresentationPlan,
+    PresentationResolver,
+    TrustedSituationAdapter,
+    context_signal_from_snapshot,
+)
 from .working_session import WorkingCommunicationService
 from .recipient import RecipientResolutionService
 from .voice_trust import VoiceInteractionBoundary, VoiceTranscript, VoiceIngressResult
@@ -169,6 +176,33 @@ class Phase5InteractionService:
             interface=interface,
         )
         return Phase5InteractionPlan(intent, mode.value, presentation)
+
+    def situation_response_guard(self, content: str, plan: Phase5InteractionPlan) -> str | None:
+        """Return a safe answer for current-situation questions when evidence
+        is authoritative enough to say something, or explicitly insufficient.
+
+        This is presentation policy only. It never invents attendance, changes
+        permissions, creates memory, or turns an observation into an action.
+        """
+        if plan.intent not in {InteractionIntent.ANSWER, InteractionIntent.EXPLAIN}:
+            return None
+        lowered = content.casefold()
+        situation_question = any(token in lowered for token in (
+            "currently", "right now", "at the moment", "in the meeting",
+            "what appears to be happening", "what is happening",
+        ))
+        if not situation_question:
+            return None
+        signal = plan.presentation.context
+        if signal.freshness is not ContextFreshness.FRESH:
+            return "I cannot determine the current situation reliably because no fresh trusted context evidence is available."
+        if signal.conflicts:
+            return "Current context evidence conflicts, so I cannot determine the situation reliably."
+        if signal.state is AttentionState.MEETING:
+            return "A fresh trusted observation says a meeting is scheduled as active. That does not prove that you are attending it."
+        if signal.state is AttentionState.FOCUSED:
+            return "A fresh trusted observation indicates focused activity, but it does not identify exactly what you are doing."
+        return None
 
     def prepare(
         self,

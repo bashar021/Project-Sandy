@@ -7,6 +7,12 @@
 **Status:** Conditionally closed — repository implementation and automated acceptance complete; live provider/Ollama closure gates remain open
 **Primary output:** Natural, context-aware, user-controlled interaction across supported interfaces
 
+Phase 4 is currently `IMPLEMENTATION PARTIAL / FINAL ACCEPTANCE DEFERRED`.
+Phase 5 may continue against the verified Phase 4 contracts and safe
+unknown/unavailable states, but it must not depend on or claim unverified live
+screen, microphone, location, vision, or physical-provider evidence. The
+deferred Phase 4 register remains authoritative.
+
 ## 1. Purpose
 
 Phase 5 makes Sandy natural to live with. Sandy should understand how the user

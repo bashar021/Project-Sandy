@@ -1,5 +1,11 @@
 # Phase 5 Exit — Verification and Manual Acceptance
 
+**Stage B status:** `STAGE B IMPLEMENTED — EXTERNAL ACCEPTANCE PENDING`
+
+Repository acceptance is recorded in `STAGE_B_ACCEPTANCE_REPORT.MD`. The
+configured live Ollama check reached a host disk-capacity failure and is not
+treated as passed. Phase 4 native-provider acceptance remains deferred.
+
 **Status:** Verification procedure defined; Phase 5 is not yet complete.
 
 ## 1. Isolated setup

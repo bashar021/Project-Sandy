@@ -750,6 +750,7 @@ class InteractionService:
             "phase5_response_mode": response_mode.value,
             "phase5_route_operations": "+".join(item.intent.value for item in interaction_route.operations),
         }
+        phase5_plan = None
         if self.phase5_service is not None:
             phase5_plan = self.phase5_service.plan(
                 normalized_request.content,
@@ -830,7 +831,21 @@ class InteractionService:
                 phase5_override = self.phase5_service.record_communication_turn(
                     conversation_id, normalized_text, grounded_response
                 )
-                phase5_override = phase5_override or grounded_response
+                if phase5_override is None and (
+                    route.intent in {
+                        InteractionIntent.DRAFT,
+                        InteractionIntent.REPLY,
+                        InteractionIntent.PREPARE,
+                        InteractionIntent.REWRITE,
+                        InteractionIntent.TRANSLATE,
+                    }
+                    or revising
+                ):
+                    phase5_override = grounded_response
+                if phase5_override is None:
+                    phase5_override = self.phase5_service.situation_response_guard(
+                        normalized_text, phase5_plan
+                    ) if phase5_plan is not None else None
             self.perception.record_event(
                 interface_id=interface_id,
                 session_id=session.session_id,

@@ -45,3 +45,15 @@ from .visual import VisualError, VisualFinding, VisualInput, VisualInterpretatio
 from .audio import AudioArtifact, AudioError, AudioLifecycle, AudioObservationService, AudioProviderRouter, AudioSourceProvider, SpeakerCandidate, SpeechInterpretation, SpeechProvider, TranscriptionObservation
 from .physical import PhysicalError, PhysicalFreshness, PhysicalObservation, PhysicalObservationProvider, PhysicalObservationService, PhysicalState, PhysicalType
 from .fusion import FusionResult, FusionService
+from .devices import *
+from .permission_settings import (
+    CONFIG_VERSION,
+    PermissionConfig,
+    PermissionOverride,
+    PermissionPolicyService,
+    PermissionRevisionConflict,
+    PermissionSettingsError,
+    PermissionSettingsStore,
+)
+from .device_manager import DeviceInventoryService, DevicePreference, DevicePreferenceStore
+from .acquisition import AcquisitionError, AcquisitionMode, AcquisitionRequest, AcquisitionResult, SensorAcquisitionService

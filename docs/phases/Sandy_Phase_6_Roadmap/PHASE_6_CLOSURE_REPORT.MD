@@ -29,7 +29,7 @@ PYTHONPATH=src:. ./.venv/bin/pytest -q
 Result:
 
 ```text
-926 passed, 8 skipped
+999 passed, 8 skipped
 ```
 
 ### Persistence, backup/restore, security, and Agency hardening
@@ -125,7 +125,8 @@ does not use a fake executor or external service.
 ## Final sign-off
 
 The repository implementation is ready for Phase 6 official closure under the
-frozen scope. The project owner should sign this report after reviewing the
-recorded commands and confirming that the selected local adapter is sufficient
-for Phase 6. A future communication or calendar provider must add its own
-capability-specific acceptance evidence; it must not weaken this closure.
+frozen scope, subject to the Stage C evidence in
+`STAGE_C_ACCEPTANCE_REPORT.MD`, a clean rerun after the host disk-capacity
+issue is resolved, and project-owner sign-off. A future communication or
+calendar provider must add its own capability-specific acceptance evidence; it
+must not weaken this closure.

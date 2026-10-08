@@ -129,7 +129,11 @@ class PresentationResolver:
             source=StyleSource.EXPLICIT if prefs.get("source") == "explicit" else StyleSource.DEFAULT,
             confirmed=prefs.get("source") == "explicit",
         )
-        brevity = base.brevity
+        # PersonalityService stores the normalized values low/medium/high;
+        # presentation contracts expose the user-facing modes short/normal/
+        # detailed. Keep the translation here so persistence values never
+        # leak into the presentation policy.
+        brevity = {"low": "short", "medium": "normal", "high": "detailed"}.get(base.brevity, base.brevity)
         detail = "standard"
         interrupt = True
         explanation = "Default interaction presentation."

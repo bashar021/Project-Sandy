@@ -112,6 +112,11 @@ class SandyConfig:
     model_max_retries: int = 0
     ollama_base_url: str = "http://127.0.0.1:11434"
 
+    # Phase 4 Slice 2 — optional versioned device/permission defaults file.
+    # The file supplies defaults only; SecurityService and OS authorization
+    # remain mandatory gates at runtime.
+    permission_policy_file: Path | None = None
+
     # Phase 2 Stage 5 — deterministic model-facing context budgets.
     model_context_max_system_chars: int = 8000
     model_context_max_message_chars: int = 4000
@@ -148,4 +153,6 @@ def get_config() -> SandyConfig:
         overrides["model_max_retries"] = _parse_env_int("MODEL_MAX_RETRIES", value)
     if (value := _env_raw("OLLAMA_BASE_URL")) is not None:
         overrides["ollama_base_url"] = value
+    if (value := _env_raw("SANDY_PERMISSION_POLICY_FILE")) is not None:
+        overrides["permission_policy_file"] = Path(value).expanduser()
     return SandyConfig(**overrides)

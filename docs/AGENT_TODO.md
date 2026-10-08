@@ -4,6 +4,30 @@ This register records intentionally deferred work so future agents pick it up
 in the correct phase instead of expanding a completed contract or creating a
 duplicate authority.
 
+## Phase 4 native-provider deferral
+
+Phase 4 status is:
+
+`PHASE 4 — IMPLEMENTATION PARTIAL / FINAL ACCEPTANCE DEFERRED`
+
+The detailed register is maintained in
+`docs/phases/Sandy_Phase_4_Roadmap/PHASE_4_DEFERRED_WORK_REGISTER.MD`.
+
+Deferred items:
+
+- Windows Graphics Capture implementation with exact target binding; GDI is
+  not an approved substitute.
+- Windows x64/ARM64 native build validation according to the supported matrix.
+- macOS session-expiry and permission-revocation verification.
+- macOS microphone and location native lifecycle tests.
+- Six separate live screen, microphone, and location acceptance gates across
+  macOS and Windows.
+- Native cancellation, crash recovery, and artifact-cleanup evidence.
+- Formal Phase 4 user sign-off.
+
+These are not completed requirements. Do not remove them, weaken them, or
+represent simulated/provider-boundary tests as live acceptance.
+
 ## Deferred from Phase 4 Temporal Context
 
 | Item | Owner | Status | Boundary |

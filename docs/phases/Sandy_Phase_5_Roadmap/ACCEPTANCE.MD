@@ -1,5 +1,8 @@
 # Phase 5 — Interaction & Communication Acceptance
 
+**Stage B status:** Repository acceptance verified; live Ollama acceptance is
+pending. See `STAGE_B_ACCEPTANCE_REPORT.MD` for exact evidence.
+
 ## 1. Acceptance principle
 
 Phase 5 passes only when interaction behavior is natural **and** the structured

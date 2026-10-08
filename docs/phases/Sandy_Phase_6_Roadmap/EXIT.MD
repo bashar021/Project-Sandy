@@ -1,7 +1,10 @@
 # Phase 6 Exit — Verification and Manual Acceptance
 
-**Status:** Stages 0–10 implementation complete; official closure awaits the
-recorded automated/manual evidence below.
+**Status:** Stage C repository evidence recorded; official closure awaits a
+clean post-capacity regression rerun and owner sign-off.
+
+See `STAGE_C_ACCEPTANCE_REPORT.MD` for the implementation inventory, provider
+matrix, recovery evidence, manual trail, and current environment blocker.
 
 ## 1. Isolated setup
 

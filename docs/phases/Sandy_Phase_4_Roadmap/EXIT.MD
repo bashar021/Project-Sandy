@@ -2,8 +2,11 @@
 
 **Project:** Sandy  
 **Phase:** 4 — Context & Perception  
-**Status:** Partially closed. Repository implementation and automated
-acceptance are complete; live external-provider gates remain open.
+**Status:** `PHASE 4 — IMPLEMENTATION PARTIAL / FINAL ACCEPTANCE DEFERRED`
+
+The native-provider blocker register is preserved in
+`PHASE_4_DEFERRED_WORK_REGISTER.MD`. This exit document is not a Phase 4
+completion certificate.
 
 ## Implementation audit (2026-10-07)
 
@@ -57,7 +60,7 @@ Implemented and regression-verified:
   claim behavior, and scope isolation;
 - ContextSnapshot projection through the existing kernel/context path;
 - construction-time and runtime initialization safety;
-- full repository regression: `831 passed, 4 skipped`.
+- full repository regression: `985 passed, 8 skipped` on 2026-10-08.
 
 Not yet implemented by this change:
 

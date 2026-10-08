@@ -23,6 +23,9 @@ class PreferenceLifecycleService:
         r"(?i)^\s*(?:i\s+)?(?:always\s+)?prefer\s+(?P<value>.+?)\s+(?:answers?|responses?|emails?|messages?)\s*$"
     )
     _TONE = re.compile(r"(?i)\b(?:use|keep)\s+(?P<value>formal|professional|friendly|casual)\s+(?:tone|style)\b")
+    _BULLET_STYLE = re.compile(
+        r"(?i)\b(?:answer|respond|reply)\b.*?\b(?:concise|brief|short)\s+bullets?\b"
+    )
 
     def __init__(self, personality_service: Any) -> None:
         self.personality = personality_service
@@ -30,6 +33,11 @@ class PreferenceLifecycleService:
 
     def propose(self, conversation_id: str, text: str) -> PreferenceProposal | None:
         match = self._PREFERENCE.search(text) or self._TONE.search(text)
+        if match is None and self._BULLET_STYLE.search(text):
+            value = "concise"
+            proposal = PreferenceProposal("verbosity", value, "global")
+            self._pending[conversation_id] = proposal
+            return proposal
         if not match:
             return None
         value = match.group("value").strip()

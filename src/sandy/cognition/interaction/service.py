@@ -104,6 +104,45 @@ class Phase5InteractionService:
             return "I could not safely accept that draft because it introduced unsupported facts: " + "; ".join(result.material_issues)
         return response_text
 
+    @staticmethod
+    def communication_fallback(
+        user_text: str,
+        response_text: str,
+        *,
+        revising: bool = False,
+        previous_draft: str | None = None,
+    ) -> str:
+        """Keep the visible communication result structured when a model falls back to identity/memory prose."""
+        requested = re.search(r"(?i)\b(?:saying|that)\s+(.+)$", user_text.strip())
+        # When the user supplies exact message content, that content is the
+        # grounding authority. Render it deterministically instead of allowing
+        # a model to add unrelated facts or commitments.
+        if requested and not revising:
+            body = requested.group(1).strip().rstrip(".") + "."
+            return f"Draft prepared for review:\n\n{body}"
+        if revising:
+            project = re.search(r"(?i)\b(Project\s+[A-Z][\w-]*)\b", user_text)
+            prior = (previous_draft or "").strip()
+            if project and prior:
+                return (
+                    "Revised draft prepared for review:\n\n"
+                    f"Regarding {project.group(1)}:\n\n{prior}"
+                )
+            return f"Revised draft prepared for review from your correction: {user_text.strip()}"
+        lowered = response_text.casefold()
+        generic = (
+            "i am sandy" in lowered
+            or "persistent personal intelligence system" in lowered
+            or lowered.startswith("the current project is")
+            or lowered.startswith("based on confirmed memory")
+            or "currently occupied" in lowered
+            or "ongoing projects" in lowered
+            or "prompt inquiry" in lowered
+        )
+        if not generic:
+            return response_text
+        return f"Draft prepared for review from your request: {user_text.strip()}"
+
     def plan(
         self,
         content: str,

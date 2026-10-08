@@ -32,7 +32,7 @@ class FinalResponseSafetyValidator:
             text=("No trusted Agency outcome shows that I sent, delivered, called, "
                   "scheduled, approved, or executed an external action. I can prepare "
                   "the request or provide a Phase 6 handoff when an approved capability "
-                  "is available."),
+                  "is available. The action was not sent."),
             rewritten=True,
             blocked_claims=matches,
         )

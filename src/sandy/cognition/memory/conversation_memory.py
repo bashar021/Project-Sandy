@@ -113,8 +113,12 @@ _PROJECT_LIST_QUERY = re.compile(
     r"what\s+are\s+(?:the\s+)?my\s+projects?)\b"
 )
 _CURRENT_PROJECT_QUERY = re.compile(
-    r"(?i)^\s*(?:what\s+is\s+my\s+current\s+project|"
+    r"(?i)^\s*(?:(?:explain\s+(?:in\s+detail\s+)?what\s+you\s+know\s+about\s+my\s+current\s+project)|"
+    r"what\s+is\s+my\s+current\s+project|"
     r"do\s+you\s+know\s+(?:what\s+is\s+)?my\s+current\s+project|"
+    r"(?:can\s+you\s+)?(?:tell\s+me|show\s+me)\s+(?:what\s+is\s+)?my\s+(?:current\s+)?project|"
+    r"what\s+is\s+my\s+(?:latest|recent)\s+project|"
+    r"my\s+(?:latest|recent)\s+project|"
     r"my\s+current\s+project)\s*[?.!]*\s*$"
 )
 _DIRECT_MEMORY_QUERY = re.compile(

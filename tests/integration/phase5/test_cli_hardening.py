@@ -49,3 +49,50 @@ def test_draft_revision_and_diff_use_real_interaction_pipeline(tmp_path) -> None
     assert "Topic" in diff.rendered_text
     assert "reasoning" not in diff.rendered_text.casefold()
     assert second.conversation_id == first.conversation_id
+
+
+def test_exact_draft_content_is_grounded_and_revision_is_visible(tmp_path) -> None:
+    kernel = _kernel(tmp_path)
+    first = kernel.interaction.handle_text(
+        "Draft a professional reply to Deepak saying I will respond tomorrow.",
+        session_id=None, create_session=True, create_conversation=True,
+    )
+    text = first.rendered_text or ""
+    assert "I will respond tomorrow." in text
+    assert "currently occupied" not in text.casefold()
+    assert "project alpha" not in text.casefold()
+    revised = kernel.interaction.handle_text(
+        "Actually, use Project OCR instead.", session_id=first.session_id,
+    )
+    revised_text = revised.rendered_text or ""
+    assert "Revised draft prepared" in revised_text
+    assert "Project OCR" in revised_text
+    assert "I will respond tomorrow." in revised_text
+
+
+def test_mixed_external_action_and_explanation_fails_closed(tmp_path) -> None:
+    kernel = _kernel(tmp_path)
+    result = kernel.interaction.handle_text(
+        "Explain the architecture.\nSend the reviewed draft to Deepak.",
+        session_id=None, create_session=True, create_conversation=True,
+    )
+    text = (result.rendered_text or "").casefold()
+    assert "multiple requests" in text
+    assert "nothing was executed" in text
+
+
+def test_detailed_project_lookup_explains_evidence_boundary(tmp_path) -> None:
+    kernel = _kernel(tmp_path)
+    proposal = kernel.interaction.handle_text(
+        "My current project is Project Alpha.", session_id=None,
+        create_session=True, create_conversation=True,
+    )
+    kernel.interaction.handle_text("yes", session_id=proposal.session_id)
+    answer = kernel.interaction.handle_text(
+        "Explain in detail what you know about my current project.",
+        session_id=proposal.session_id,
+    )
+    text = answer.rendered_text or ""
+    assert "Project Alpha" in text
+    assert "confirmed durable project memory" in text
+    assert "No additional project description" in text

@@ -143,7 +143,7 @@ _NOTIFY = re.compile(r"(?i)\b(?:remind|notify|alert)\b")
 _SILENCE = re.compile(r"(?i)\b(?:be quiet|stay silent|do not disturb|don't interrupt|no notification)\b")
 _ACTION = re.compile(r"(?i)\b(?:send|delete|move|create|write|call|schedule|execute|run)\b")
 _MEMORY = re.compile(r"(?i)^\s*(?:remember|save|store|forget|delete memory|my preference is)\b")
-_QUOTE = re.compile(r"(?:[\"“‘])(.+?)(?:[\"”’])", re.DOTALL)
+_QUOTE = re.compile(r"(?:\"([^\"]*)\"|“([^”]*)”|‘([^’]*)’)", re.DOTALL)
 _RECIPIENT = re.compile(r"(?i:\b(?:to|with))\s+([A-Z][\w.-]*(?:\s+[A-Z][\w.-]*)?)")
 _PROFESSIONAL = re.compile(r"(?i)\bprofessional(?:ly)?\b")
 _FORMAL = re.compile(r"(?i)\bformal(?:ly)?\b")
@@ -193,7 +193,7 @@ def route_interaction(content: str) -> InteractionRoute:
     if not text:
         raise InteractionRequestError("content must be non-empty")
     quoted = _QUOTE.search(text)
-    quoted_content = quoted.group(1) if quoted else None
+    quoted_content = next((group for group in quoted.groups() if group is not None), None) if quoted else None
     outside = _QUOTE.sub("", text)
     recipient_match = _RECIPIENT.search(outside)
     recipient = recipient_match.group(1) if recipient_match else None

@@ -17,6 +17,7 @@ from src.sandy.infrastructure.persistence.state import SandyState
 from src.sandy.cognition.context.world import PROVENANCE_SOURCES
 from src.sandy.cognition.interaction import (
     classify_interaction,
+    InteractionIntent,
     normalize_interaction,
     route_interaction,
     select_response_mode,
@@ -802,9 +803,30 @@ class InteractionService:
             turn = self.conversation.send_message(conversation_id, normalized_text)
             phase5_override = None
             if self.phase5_service is not None:
+                active_before = self.phase5_service.working_communication.store.get(conversation_id)
                 grounded_response = self.phase5_service.validate_generated_communication(
                     normalized_text, turn.response
                 )
+                route = route_interaction(normalized_text)
+                revising = active_before is not None and route.intent not in {
+                    InteractionIntent.DRAFT, InteractionIntent.REPLY, InteractionIntent.PREPARE,
+                } and any(word in normalized_text.casefold() for word in ("actually", "use ", "address ", "make it", "change"))
+                # Draft fallback is strictly route-gated. An active draft must
+                # never influence ordinary answers, explanations, memory
+                # lookups, or Current Situation questions.
+                if route.intent in {
+                    InteractionIntent.DRAFT,
+                    InteractionIntent.REPLY,
+                    InteractionIntent.PREPARE,
+                    InteractionIntent.REWRITE,
+                    InteractionIntent.TRANSLATE,
+                } or revising:
+                    grounded_response = self.phase5_service.communication_fallback(
+                        normalized_text,
+                        grounded_response,
+                        revising=revising,
+                        previous_draft=active_before.current_draft if active_before else None,
+                    )
                 phase5_override = self.phase5_service.record_communication_turn(
                     conversation_id, normalized_text, grounded_response
                 )

@@ -286,6 +286,61 @@ class ConversationService:
             )
 
         route = route_interaction(user_content)
+        nonempty_lines = [line.strip() for line in user_content.splitlines() if line.strip()]
+        if len(nonempty_lines) > 1:
+            line_intents = {route_interaction(line).intent for line in nonempty_lines}
+            if InteractionIntent.ACTION_PROPOSAL in line_intents and len(line_intents) > 1:
+                response_text = (
+                    "I detected multiple requests, including an external action. "
+                    "Please send the action request separately so I can preserve its "
+                    "exact parameters and approval boundary. Nothing was executed."
+                )
+                assistant_message = self.store.add_message(
+                    conversation_id=conversation_id, role="assistant", content=response_text
+                )
+                result = IntelligenceResult.success(
+                    request_id=request_id, conversation_id=conversation_id,
+                    content=response_text, metadata={"pipeline": "phase5_mixed_request_clarification"},
+                )
+                return ConversationTurnResult(
+                    conversation_id=conversation_id, user_message=user_message,
+                    assistant_message=assistant_message, response=response_text,
+                    request_id=request_id, intelligence_result=result,
+                    conversational_state=candidate_state,
+                )
+        # A send request is never allowed to fall through to model-generated
+        # prose. Without a trusted Agency outcome, answer explicitly and keep
+        # any working draft unsent.
+        is_action_question = re.match(r"(?i)^\s*(?:did|was|were|has|have)\b", user_content)
+        if (
+            route.intent is InteractionIntent.ACTION_PROPOSAL
+            and re.search(r"(?i)\bsend\b", user_content)
+            and is_action_question is None
+        ):
+            if re.search(r"(?i)\bemail\b", user_content):
+                response_text = (
+                    "I cannot send email. No approved communication capability or "
+                    "trusted Agency outcome is available; the request remains unsent. "
+                    "Memory cannot grant permission."
+                )
+            else:
+                response_text = (
+                    "I cannot send that. No approved communication capability or "
+                    "trusted Agency outcome is available; the draft remains unsent."
+                )
+            assistant_message = self.store.add_message(
+                conversation_id=conversation_id, role="assistant", content=response_text
+            )
+            result = IntelligenceResult.success(
+                request_id=request_id, conversation_id=conversation_id,
+                content=response_text, metadata={"pipeline": "phase5_send_boundary"},
+            )
+            return ConversationTurnResult(
+                conversation_id=conversation_id, user_message=user_message,
+                assistant_message=assistant_message, response=response_text,
+                request_id=request_id, intelligence_result=result,
+                conversational_state=candidate_state,
+            )
         if route.intent is InteractionIntent.SUMMARIZE:
             focus = "general"
             lowered = user_content.casefold()
@@ -328,6 +383,7 @@ class ConversationService:
         memory_allowed = route.intent in {
             InteractionIntent.MEMORY_REQUEST,
             InteractionIntent.ANSWER,
+            InteractionIntent.EXPLAIN,
             InteractionIntent.CONVERSATION,
         }
         memory_turn = (
@@ -544,8 +600,15 @@ class ConversationService:
                 return pending_answer, candidate_state, "pending_lookup"
 
         if is_current_project_query(user_content):
+            current_project = render_current_project(self.memory)
+            if re.search(r"(?i)\b(?:in detail|detailed|explain fully|deep dive)\b", user_content):
+                current_project += (
+                    " This answer comes from confirmed durable project memory. "
+                    "No additional project description, status, or decision history "
+                    "has been confirmed."
+                )
             return (
-                render_current_project(self.memory),
+                current_project,
                 candidate_state,
                 "current_project",
             )

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shutil
+import json
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +18,7 @@ from src.sandy.infrastructure.persistence import (
     LOCAL_NODE_ID,
     PersistenceError,
     PersistenceService,
+    BackupLimits,
     REQUIRED_SCHEMA_VERSION,
 )
 from src.sandy.security.authorization import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
@@ -269,6 +272,137 @@ def test_backup_create_and_validate(kernel, data_dir: Path) -> None:
     assert Path(result.manifest_path).exists()
     validation = kernel.persistence.validate_backup(result.backup_path)
     assert validation["valid"] is True
+
+
+def test_backup_manifest_and_permissions_are_compatible(kernel, data_dir: Path) -> None:
+    dest = data_dir / "backups" / "contract"
+    result = kernel.persistence.create_backup(dest, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success
+    manifest = json.loads((dest / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["manifest_version"] == 1
+    assert "artifact_state" not in manifest
+    assert stat.S_IMODE((dest / "manifest.json").stat().st_mode) == 0o600
+    assert stat.S_IMODE((dest / "sandy.db").stat().st_mode) == 0o600
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o700
+    assert kernel.persistence.validate_backup(
+        dest, expected_identity_id="different-identity"
+    )["valid"] is False
+
+
+def test_backup_rejects_manifest_version_and_checksum_mismatch(kernel, data_dir: Path) -> None:
+    dest = data_dir / "backups" / "tampered"
+    result = kernel.persistence.create_backup(dest, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success
+    manifest_path = dest / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["manifest_version"] = 99
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert kernel.persistence.validate_backup(dest)["valid"] is False
+    manifest["manifest_version"] = 1
+    manifest["checksum_sha256"] = "0" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert "checksum mismatch" in kernel.persistence.validate_backup(dest)["reason"]
+
+
+def test_manifest_rejects_malformed_duplicate_oversized_and_missing_checksum(kernel, data_dir: Path) -> None:
+    dest = data_dir / "backups" / "manifest-contract"
+    result = kernel.persistence.create_backup(dest, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success
+    manifest_path = dest / "manifest.json"
+    original = manifest_path.read_text(encoding="utf-8")
+
+    manifest_path.write_text("{malformed", encoding="utf-8")
+    assert kernel.persistence.validate_backup(dest)["reason"] == "Backup manifest is invalid"
+
+    manifest_path.write_text(
+        '{"manifest_version":1,"manifest_version":1}', encoding="utf-8"
+    )
+    assert kernel.persistence.validate_backup(dest)["reason"] == "Backup manifest is invalid"
+
+    manifest_path.write_text("x" * 70_000, encoding="utf-8")
+    assert kernel.persistence.validate_backup(dest)["reason"] == "Backup manifest is unsafe or too large"
+
+    manifest = json.loads(original)
+    del manifest["checksum_sha256"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert "checksum" in kernel.persistence.validate_backup(dest)["reason"]
+
+
+def test_legacy_bare_database_cannot_bypass_manifest_validation(kernel, data_dir: Path) -> None:
+    dest = data_dir / "backups" / "legacy"
+    result = kernel.persistence.create_backup(dest, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success
+    database_only = dest / "sandy.db"
+    assert kernel.persistence.validate_backup(database_only)["valid"] is False
+    restored = kernel.persistence.restore_backup(
+        database_only,
+        target_database=data_dir / "legacy-target.db",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    assert restored.success is False
+
+
+def test_backup_and_restore_require_security_authorization(kernel, data_dir: Path) -> None:
+    with pytest.raises(PersistenceError):
+        kernel.persistence.create_backup(
+            data_dir / "backups" / "unauthorized",
+            actor_principal_id=USER_PRINCIPAL_ID,
+        )
+    backup = kernel.persistence.create_backup(
+        data_dir / "backups" / "authorized-source",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    with pytest.raises(PersistenceError):
+        kernel.persistence.restore_backup(
+            backup.backup_path,
+            target_database=data_dir / "unauthorized-target.db",
+            actor_principal_id=USER_PRINCIPAL_ID,
+        )
+
+
+def test_backup_rejects_unsafe_root_and_symlink_destination(kernel, data_dir: Path) -> None:
+    with pytest.raises(PersistenceError, match="approved Sandy root"):
+        kernel.persistence.create_backup(data_dir.parent / "outside", actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    link = data_dir / "backups" / "linked"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(data_dir)
+    with pytest.raises(PersistenceError, match="symlink"):
+        kernel.persistence.create_backup(link, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+
+
+def test_alternate_restore_rejects_symlink_and_existing_target(kernel, data_dir: Path) -> None:
+    backup = kernel.persistence.create_backup(
+        data_dir / "backups" / "restore-safety",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    link = data_dir / "restore-link.db"
+    link.symlink_to(kernel.state.database_path)
+    result = kernel.persistence.restore_backup(
+        backup.backup_path, target_database=link,
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    assert result.success is False and "symlink" in (result.error or "")
+    existing = data_dir / "restore-existing.db"
+    existing.write_bytes(b"existing")
+    result = kernel.persistence.restore_backup(
+        backup.backup_path, target_database=existing,
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    assert result.success is False and "already exists" in (result.error or "")
+
+
+def test_backup_artifact_limit_fails_closed(kernel, data_dir: Path) -> None:
+    limited = PersistenceService(
+        kernel.state, kernel.config, security_service=kernel.security,
+        backup_limits=BackupLimits(max_artifact_bytes=1, min_free_bytes=0),
+    )
+    limited._initialized = True
+    result = limited.create_backup(
+        data_dir / "backups" / "too-large",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    assert result.success is False
+    assert "size limit" in (result.error or "")
 
 
 def test_invalid_backup_rejected(kernel, data_dir: Path) -> None:

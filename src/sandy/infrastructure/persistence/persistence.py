@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 from dataclasses import asdict, dataclass, field
@@ -18,6 +19,10 @@ from src.sandy.infrastructure.persistence.state import SandyState
 
 REQUIRED_SCHEMA_VERSION = 6
 SANDY_SOFTWARE_VERSION = "0.1.0"
+BACKUP_MANIFEST_VERSION = 1
+BACKUP_MAX_ARTIFACT_BYTES = 1_073_741_824
+BACKUP_MAX_MANIFEST_BYTES = 65_536
+BACKUP_MIN_FREE_BYTES = 16_777_216
 LOCAL_NODE_ID = "node-local"
 LOCAL_NODE_TYPE = "local-machine"
 
@@ -123,6 +128,16 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _reject_duplicate_manifest_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate JSON keys so critical manifest fields cannot be shadowed."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate manifest key")
+        result[key] = value
+    return result
+
+
 @dataclass(frozen=True)
 class InfrastructureNode:
     node_id: str
@@ -206,6 +221,26 @@ class RestoreResult:
 
 
 @dataclass(frozen=True)
+class BackupLimits:
+    """Finite local limits; callers may lower them for isolated testing."""
+
+    max_artifact_bytes: int = BACKUP_MAX_ARTIFACT_BYTES
+    max_manifest_bytes: int = BACKUP_MAX_MANIFEST_BYTES
+    min_free_bytes: int = BACKUP_MIN_FREE_BYTES
+    max_duration_seconds: float = 300.0
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.max_artifact_bytes <= BACKUP_MAX_ARTIFACT_BYTES:
+            raise ValueError("max_artifact_bytes is outside the safe ceiling")
+        if not 1 <= self.max_manifest_bytes <= BACKUP_MAX_MANIFEST_BYTES:
+            raise ValueError("max_manifest_bytes is outside the safe ceiling")
+        if not 0 <= self.min_free_bytes <= self.max_artifact_bytes:
+            raise ValueError("min_free_bytes is invalid")
+        if not 0.1 <= self.max_duration_seconds <= 300.0:
+            raise ValueError("max_duration_seconds is outside the safe ceiling")
+
+
+@dataclass(frozen=True)
 class RecoveryStatus:
     status: str  # clean | interrupted | recovered | degraded | failed
     previous_runtime_id: str | None
@@ -256,10 +291,12 @@ class PersistenceService:
         config: SandyConfig | None = None,
         *,
         security_service: Any | None = None,
+        backup_limits: BackupLimits | None = None,
     ) -> None:
         self.state = state
         self.config = config or SandyConfig(data_dir=state.database_path.parent)
         self.security_service = security_service
+        self.backup_limits = backup_limits or BackupLimits()
         self.current_runtime: RuntimeInstance | None = None
         self.last_recovery: RecoveryStatus | None = None
         self.last_integrity: IntegrityReport | None = None
@@ -910,6 +947,103 @@ class PersistenceService:
     # Backup / restore / export
     # ------------------------------------------------------------------
 
+    def _reject_symlink_components(self, path: Path) -> None:
+        """Reject symlink substitution in an owned local path."""
+        current = path.expanduser().absolute()
+        while current != current.parent:
+            if current.exists() and current.is_symlink():
+                raise PersistenceError("backup path contains a symlink")
+            current = current.parent
+
+    def _validate_backup_destination(self, destination: Path) -> Path:
+        data_root = self.config.data_dir.expanduser().resolve()
+        self._reject_symlink_components(destination)
+        resolved = destination.expanduser().resolve(strict=False)
+        approved_roots = (
+            (data_root / "backups").resolve(strict=False),
+            (data_root / "exports").resolve(strict=False),
+        )
+        if not any(resolved == root or root in resolved.parents for root in approved_roots):
+            raise PersistenceError("backup destination must remain inside an approved Sandy root")
+        if resolved == self.state.database_path.resolve():
+            raise PersistenceError("backup destination cannot be the live database")
+        if destination.exists() and not destination.is_dir():
+            raise PersistenceError("backup destination must be a directory")
+        if destination.exists() and any(destination.iterdir()):
+            raise PersistenceError("backup destination must be empty")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        free_bytes = shutil.disk_usage(destination.parent).free
+        if free_bytes < self.backup_limits.min_free_bytes:
+            raise PersistenceError("backup destination does not have enough free space")
+        return resolved
+
+    def _validate_restore_target(self, target: Path) -> Path:
+        data_root = self.config.data_dir.expanduser().resolve()
+        self._reject_symlink_components(target)
+        resolved = target.expanduser().resolve(strict=False)
+        if resolved == self.state.database_path.resolve():
+            raise PersistenceError("alternate restore target cannot be the live database")
+        if resolved != data_root and data_root not in resolved.parents:
+            raise PersistenceError("restore target must remain inside Sandy data directory")
+        if target.exists():
+            if target.is_symlink() or not target.is_file():
+                raise PersistenceError("restore target must be a regular file")
+            raise PersistenceError("restore target already exists")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return resolved
+
+    def _validate_restore_source(self, source: Path) -> Path:
+        data_root = self.config.data_dir.expanduser().resolve()
+        self._reject_symlink_components(source)
+        resolved = source.expanduser().resolve(strict=False)
+        if resolved != data_root and data_root not in resolved.parents:
+            raise PersistenceError("restore source must remain inside Sandy data directory")
+        return resolved
+
+    def _set_private_permissions(self, path: Path) -> None:
+        try:
+            os.chmod(path, 0o600 if path.is_file() else 0o700)
+        except OSError as exc:
+            raise PersistenceError("could not apply private backup permissions") from exc
+
+    def _validate_database_snapshot(self, db_path: Path) -> dict[str, Any]:
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                conn.execute("PRAGMA foreign_keys = ON")
+                integrity = conn.execute("PRAGMA integrity_check").fetchone()
+                if integrity is None or integrity[0] != "ok":
+                    return {"valid": False, "reason": "Backup integrity check failed"}
+                tables = {
+                    row[0] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                if "system_state" not in tables:
+                    return {"valid": False, "reason": "Missing system_state table"}
+                version = 0
+                if "schema_migrations" in tables:
+                    row = conn.execute(
+                        "SELECT MAX(version) FROM schema_migrations"
+                    ).fetchone()
+                    if row and row[0] is not None:
+                        version = int(row[0])
+                if version > REQUIRED_SCHEMA_VERSION:
+                    return {"valid": False, "reason": "Backup schema is newer than runtime"}
+                identity = conn.execute(
+                    "SELECT value FROM system_state WHERE key='identity_id'"
+                ).fetchone()
+                return {
+                    "valid": True,
+                    "schema_version": version,
+                    "identity_id": identity[0] if identity else None,
+                    "tables": len(tables),
+                }
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            return {"valid": False, "reason": f"Cannot open backup: {type(exc).__name__}"}
+
     def create_backup(
         self,
         destination: Path | str | None = None,
@@ -923,17 +1057,22 @@ class PersistenceService:
             self.config.data_dir / "backups" / backup_id
         )
         dest_root = Path(dest_root)
+        self._validate_backup_destination(dest_root)
         self.record_event(
             "backup_started",
             {"backup_id": backup_id, "destination": str(dest_root)},
         )
         try:
             dest_root.mkdir(parents=True, exist_ok=True)
+            self._set_private_permissions(dest_root)
             db_path = dest_root / "sandy.db"
             self._sqlite_backup_to(db_path)
+            self._set_private_permissions(db_path)
+            if db_path.stat().st_size > self.backup_limits.max_artifact_bytes:
+                raise PersistenceError("backup artifact exceeds configured size limit")
 
-            # Validate before claiming success.
-            validation = self.validate_backup(dest_root)
+            # Validate the SQLite snapshot before a manifest exists.
+            validation = self.validate_backup(dest_root, require_manifest=False)
             if not validation["valid"]:
                 self.record_event(
                     "backup_failed",
@@ -956,22 +1095,31 @@ class PersistenceService:
             identity_id = self.state.get("identity_id")
             schema_version = self.get_schema_version()
             manifest = {
-                "backup_id": backup_id,
+                "manifest_version": BACKUP_MANIFEST_VERSION,
+                "artifact_id": backup_id,
                 "created_at": created_at,
+                "verified_at": _now(),
                 "schema_version": schema_version,
                 "sandy_version": SANDY_SOFTWARE_VERSION,
-                "identity_id": identity_id,
+                "source_identity_id": identity_id,
                 "database_filename": "sandy.db",
+                "database_size_bytes": db_path.stat().st_size,
+                "checksum_algorithm": "sha256",
                 "checksum_sha256": checksum,
                 "node_id": LOCAL_NODE_ID,
-                "validated": True,
-                # Explicitly no secrets in metadata.
+                "verification_status": "VERIFIED",
+                "included_state": ["domain database"],
+                "excluded_state": ["process memory", "active provider sessions"],
             }
             manifest_path = dest_root / "manifest.json"
-            manifest_path.write_text(
-                json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
+            manifest_text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+            if len(manifest_text.encode("utf-8")) > self.backup_limits.max_manifest_bytes:
+                raise PersistenceError("backup manifest exceeds configured size limit")
+            manifest_path.write_text(manifest_text, encoding="utf-8")
+            self._set_private_permissions(manifest_path)
+            validation = self.validate_backup(dest_root, expected_identity_id=identity_id)
+            if not validation["valid"]:
+                raise PersistenceError(validation["reason"])
             self.state.execute(
                 """
                 INSERT INTO backup_records (
@@ -1024,60 +1172,68 @@ class PersistenceService:
             self.last_backup = result
             return result
 
-    def validate_backup(self, backup_path: Path | str) -> dict[str, Any]:
-        root = Path(backup_path)
+    def validate_backup(
+        self,
+        backup_path: Path | str,
+        *,
+        expected_identity_id: str | None = None,
+        require_manifest: bool = True,
+    ) -> dict[str, Any]:
+        root = Path(backup_path).expanduser()
+        try:
+            self._reject_symlink_components(root)
+        except PersistenceError as exc:
+            return {"valid": False, "reason": str(exc)}
         db_path = root / "sandy.db" if root.is_dir() else root
         if root.is_dir() and not db_path.exists():
             return {"valid": False, "reason": "Backup database file missing"}
-        if not db_path.exists():
-            return {"valid": False, "reason": "Backup path does not exist"}
+        if not db_path.exists() or db_path.is_symlink():
+            return {"valid": False, "reason": "Backup path does not exist or is unsafe"}
+        if require_manifest and not root.is_dir():
+            return {"valid": False, "reason": "Backup manifest is missing"}
         try:
-            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-            try:
-                conn.execute("PRAGMA foreign_keys = ON")
-                integrity = conn.execute("PRAGMA integrity_check").fetchone()
-                if integrity is None or integrity[0] != "ok":
-                    return {
-                        "valid": False,
-                        "reason": f"Backup integrity_check failed: {integrity}",
-                    }
-                tables = {
-                    r[0]
-                    for r in conn.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table'"
-                    ).fetchall()
-                }
-                if "system_state" not in tables:
-                    return {"valid": False, "reason": "Missing system_state table"}
-                version = 0
-                if "schema_migrations" in tables:
-                    row = conn.execute(
-                        "SELECT MAX(version) FROM schema_migrations"
-                    ).fetchone()
-                    if row and row[0] is not None:
-                        version = int(row[0])
-                if version > REQUIRED_SCHEMA_VERSION:
-                    return {
-                        "valid": False,
-                        "reason": f"Backup schema {version} newer than runtime",
-                    }
-                # Soft check: identity key may exist.
-                identity = conn.execute(
-                    "SELECT value FROM system_state WHERE key='identity_id'"
-                ).fetchone()
-                return {
-                    "valid": True,
-                    "schema_version": version,
-                    "identity_id": identity[0] if identity else None,
-                    "tables": len(tables),
-                }
-            finally:
-                conn.close()
-        except sqlite3.Error as exc:
-            return {
-                "valid": False,
-                "reason": f"Cannot open backup: {type(exc).__name__}: {exc}",
-            }
+            snapshot = self._validate_database_snapshot(db_path)
+            if not snapshot["valid"]:
+                return snapshot
+            if db_path.stat().st_size > self.backup_limits.max_artifact_bytes:
+                return {"valid": False, "reason": "Backup artifact exceeds size limit"}
+            manifest: dict[str, Any] | None = None
+            if root.is_dir():
+                manifest_path = root / "manifest.json"
+                if manifest_path.exists():
+                    if manifest_path.is_symlink() or manifest_path.stat().st_size > self.backup_limits.max_manifest_bytes:
+                        return {"valid": False, "reason": "Backup manifest is unsafe or too large"}
+                    try:
+                        manifest = json.loads(
+                            manifest_path.read_text(encoding="utf-8"),
+                            object_pairs_hook=_reject_duplicate_manifest_keys,
+                        )
+                    except (OSError, ValueError):
+                        return {"valid": False, "reason": "Backup manifest is invalid"}
+                elif require_manifest:
+                    return {"valid": False, "reason": "Backup manifest is missing"}
+            if manifest is not None:
+                if manifest.get("manifest_version") != BACKUP_MANIFEST_VERSION:
+                    return {"valid": False, "reason": "Backup manifest version is incompatible"}
+                if manifest.get("database_filename") != "sandy.db":
+                    return {"valid": False, "reason": "Backup database filename is incompatible"}
+                if manifest.get("checksum_algorithm") != "sha256":
+                    return {"valid": False, "reason": "Backup checksum algorithm is unsupported"}
+                if manifest.get("checksum_sha256") != _sha256_file(db_path):
+                    return {"valid": False, "reason": "Backup checksum mismatch"}
+                if manifest.get("database_size_bytes") != db_path.stat().st_size:
+                    return {"valid": False, "reason": "Backup database size mismatch"}
+                if manifest.get("schema_version") != snapshot["schema_version"]:
+                    return {"valid": False, "reason": "Backup manifest schema mismatch"}
+                if manifest.get("source_identity_id") != snapshot["identity_id"]:
+                    return {"valid": False, "reason": "Backup manifest identity mismatch"}
+                if expected_identity_id is not None and snapshot["identity_id"] != expected_identity_id:
+                    return {"valid": False, "reason": "Backup source identity is incompatible"}
+                if manifest.get("verification_status") != "VERIFIED":
+                    return {"valid": False, "reason": "Backup verification evidence is not valid"}
+            return {**snapshot, "manifest": manifest, "valid": True}
+        except (OSError, sqlite3.Error) as exc:
+            return {"valid": False, "reason": f"Cannot validate backup: {type(exc).__name__}"}
 
     def restore_backup(
         self,
@@ -1096,6 +1252,7 @@ class PersistenceService:
         """
         self._authorize_export(actor_principal_id)
         source = Path(backup_path)
+        self._validate_restore_source(source)
         self.record_event(
             "restore_started",
             {"source": str(source), "replace_live": replace_live},
@@ -1139,7 +1296,7 @@ class PersistenceService:
                     temp_path.unlink()
                 shutil.copy2(source_db, temp_path)
                 # Re-validate temp
-                recheck = self.validate_backup(temp_path)
+                recheck = self.validate_backup(temp_path, require_manifest=False)
                 if not recheck.get("valid"):
                     temp_path.unlink(missing_ok=True)
                     raise PersistenceError(
@@ -1163,9 +1320,10 @@ class PersistenceService:
                     / "restored"
                     / f"sandy-restored-{uuid4().hex}.db"
                 )
-                target.parent.mkdir(parents=True, exist_ok=True)
+                target = self._validate_restore_target(target)
                 shutil.copy2(source_db, target)
-                recheck = self.validate_backup(target)
+                self._set_private_permissions(target)
+                recheck = self.validate_backup(target, require_manifest=False)
                 if not recheck.get("valid"):
                     target.unlink(missing_ok=True)
                     raise PersistenceError(

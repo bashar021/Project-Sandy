@@ -73,7 +73,7 @@ they must not be closed by mocks or by treating a model response as evidence.
 
 | Item | Owner | Status | Acceptance boundary |
 | --- | --- | --- | --- |
-| Full live Ollama Phase 5 smoke trail | Phase 5 acceptance | Pending | Run the final twelve-scenario conversation with the configured Ollama model and record any model-dependent routing or wording failures. |
+| Full live Ollama Phase 5 smoke trail | Phase 5 acceptance | Partially passed | The critical draft/revision/send/outcome/quoted-content trail passed on 2026-10-08 with `ollama/llama3:8b`; run the remaining presentation, recipient ambiguity, preference correction/reset, and live Current Situation scenarios before official Phase 5 closure. |
 | Live Current Situation presentation | Phase 5 + Phase 4 live gate | Pending | Feed authoritative fresh/stale/conflicting observations from real calendar, application, screen, or location providers through the running CLI. |
 | Real microphone/transcription voice ingress | Phase 5 voice gate | Pending | Verify that real audio is marked trusted only through the configured trust path; overheard/imported speech must remain non-authoritative. |
 | Provider restart/recovery during Phase 5 | Phase 4/5 live gate | Pending | Stop or revoke a real provider, verify safe degradation and stale invalidation, then recover it and verify fresh evidence is used. |

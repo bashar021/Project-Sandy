@@ -1,6 +1,6 @@
 # Phase 6 — Agency & Action Roadmap
 
-**Status:** Architecture-frozen for Slice 0 — implementation not started
+**Status:** Architecture-frozen; Stages 0–10 implemented; Phase 6 closure evidence pending review
 **Depends on:** Phase 1–5  
 **Primary output:** verified authorized action execution
 
@@ -12,6 +12,33 @@ exact action hashes through every stage.
 domain contracts, technical design, stage sequencing, integration, security,
 testing, deliverables, and closure requirements. Implementers must review it
 before beginning a stage.
+
+**Current implementation evidence:** Stage 0 baseline reconciliation is
+complete. Stages 1–2 provide the additive Phase 6 capability/executor registry
+facades, trusted action ingress, typed normalization, durable action requests
+and plans, canonical plan hashes, exact previews, and dry-run behavior. Stage 3
+adds deterministic R0–R4 risk decisions, exact plan-hash approvals, assurance
+requirements, expiry, denial, revocation, and audit persistence. Stage 4 adds
+durable idempotency reservation, frozen execution commands, lifecycle CAS,
+pre-effect rejection, ambiguous timeout handling, cancellation boundaries,
+redacted result capture, and restart recovery. These stages do not claim
+verified completion; Stage 5 adds trusted postcondition verification, evidence
+strength enforcement, truthful outcome rendering, and immutable outcome
+revisions. Stage 6 adds ambiguous-attempt reconciliation, bounded retry only
+after proven pre-effect failure, restart recovery, and separately proposed
+compensation records. Stage 7 adds an explicitly installed real local
+filesystem provider with root-bound read and atomic create operations, safe
+traversal/symlink rejection, idempotent dispatch, verification, and content-
+bound separately approved compensation. Stage 8 adds durable versioned
+sequential workflows with dependency-cycle rejection, aggregate risk,
+per-step approvals, checkpoints, pause/resume/cancel, partial outcomes, and
+revision hashes. Stage 9 adds durable proposal-only autonomy policies,
+freshness/conflict/sensitive-context suppression, budgets, pause/revoke, and
+explicit no-approval/no-execution inspection. Stage 10 adds deterministic
+integrity snapshots, capability/provider/risk closure matrices, reverse
+dependency compensation ordering, and final hardening evidence hooks. Phase 6
+now requires the recorded closure evidence and any external/manual provider
+acceptance listed in `ACCEPTANCE.MD` and `EXIT.MD` before official closure.
 
 ## Reuse boundary
 

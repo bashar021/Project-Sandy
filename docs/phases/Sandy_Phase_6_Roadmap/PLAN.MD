@@ -9,7 +9,7 @@ remain useful focused references; this plan defines how the work is sequenced
 and integrated.
 
 **Phase:** 6 — Agency & Action  
-**Status:** Architecture-frozen for Slice 0; implementation not started  
+**Status:** Architecture-frozen; Stages 0–10 implemented; official closure evidence pending review
 **Entry decision:** Approved for deterministic fake-executor and reversible
 local development by `docs/phases/PRE_PHASE_6_READINESS_REPORT.md`  
 **Depends on:** Phase 1–5 authorities and regressions  

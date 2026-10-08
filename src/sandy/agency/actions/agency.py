@@ -1497,6 +1497,11 @@ class AgencyService:
         self.allow_privileged_authority = allow_privileged_authority
         self._execution_lock = threading.RLock()
         self._wrap_capability_registration()
+        # Additive Phase 6 planning boundary.  It delegates capability and
+        # executor authority back to this service and does not execute actions.
+        from ..phase6 import Phase6ActionService
+
+        self.phase6 = Phase6ActionService(self)
 
     def _wrap_capability_registration(self) -> None:
         original = self.capabilities.create_capability
@@ -1527,6 +1532,7 @@ class AgencyService:
     def initialize(self) -> None:
         self.capabilities.initialize()
         self.store.initialize()
+        self.phase6.initialize()
         if self._register_defaults:
             self._ensure_test_capabilities()
 

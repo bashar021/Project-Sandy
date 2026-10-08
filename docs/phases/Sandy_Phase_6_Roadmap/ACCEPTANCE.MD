@@ -141,6 +141,26 @@ For the selected reversible local adapter, prove exact Agency approval,
 durable dispatch, verified postcondition, process restart/reconciliation, and
 separately authorized verified undo where supported.
 
+### ACT-18 — Proposal-only autonomy
+
+Configure proposal-only autonomy for a principal and conversation. Provide a
+fresh, non-conflicting context and a bounded low-risk plan. Expected: one
+durable proposal is created, with no approval, dispatch, executor invocation,
+memory write, or success outcome. Repeat with stale, conflicting, meeting,
+public, sensitive, or paused context. Expected: the proposal is suppressed
+with explicit reasons. Revoke an existing proposal and verify it cannot be
+used as approval.
+
+### ACT-19 — Workflow and closure integrity
+
+Create a bounded sequential workflow with dependencies, approve only the exact
+first step, and verify execution pauses before the next risky step. Revise the
+workflow and verify the version/hash changes and old workflow authority does
+not cover the revision. Capture a Phase 6 integrity snapshot, verify it, then
+change a persisted record and verify the snapshot reports changed tables.
+Record the capability/provider/risk closure matrix and the full regression
+result.
+
 ## 5. Security and privacy tests
 
 Verify user and conversation isolation, secret redaction, parameter scope,

@@ -1,6 +1,7 @@
 # Phase 6 Exit — Verification and Manual Acceptance
 
-**Status:** Verification procedure defined; Phase 6 is not complete.
+**Status:** Stages 0–10 implementation complete; official closure awaits the
+recorded automated/manual evidence below.
 
 ## 1. Isolated setup
 
@@ -81,6 +82,10 @@ Sandy: Goodbye.
 | Timeout/recovery | ☐ | failure report |
 | Workflow | ☐ | partial/resume tests |
 | Autonomy controls | ☐ | pause/revoke tests |
+| Proposal-only autonomy | ☐ | fresh/stale/conflict/budget evidence |
+| Workflow revision/hash | ☐ | versioned dependency workflow evidence |
+| Integrity snapshot | ☐ | snapshot verify/change report |
+| Capability/provider/risk matrix | ☐ | closure matrix export |
 | Privacy/security | ☐ | security output |
 | Manual trail | ☐ | saved transcript |
 | Real reversible mutation | ☐ | approval, dispatch, verification, restart/reconciliation, and undo evidence |

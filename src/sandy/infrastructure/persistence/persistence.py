@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -29,6 +30,8 @@ BACKUP_MANIFEST_VERSION = 1
 BACKUP_MAX_ARTIFACT_BYTES = 1_073_741_824
 BACKUP_MAX_MANIFEST_BYTES = 65_536
 BACKUP_MIN_FREE_BYTES = 16_777_216
+PRIVACY_SCAN_MAX_SURFACES = 256
+PRIVACY_SCAN_MAX_BYTES_PER_SURFACE = 65_536
 PUBLICATION_STATE_FILENAME = ".publication.json"
 PUBLICATION_STAGING_PREFIX = ".sandy-staging-"
 LOCAL_NODE_ID = "node-local"
@@ -1057,6 +1060,32 @@ class PersistenceService:
         finally:
             os.close(descriptor)
 
+    def _acquire_retention_lock(self) -> int:
+        """Serialize retention with other Sandy retention callers.
+
+        Retention is fail-closed on hosts without an advisory file-lock
+        primitive.  The lock is coordination only; backup_records remains the
+        authoritative metadata and no second store is introduced.
+        """
+        if fcntl is None:
+            raise PersistenceError("backup retention locking is unsupported on this host")
+        lock_path = self.config.data_dir / ".sandy-retention.lock"
+        self._reject_symlink_components(lock_path)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            return descriptor
+        except OSError as exc:
+            os.close(descriptor)
+            raise PersistenceError("could not acquire backup retention lock") from exc
+
+    def _release_retention_lock(self, descriptor: int) -> None:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
     def reconcile_backup_publication(self) -> list[dict[str, str]]:
         """Reconcile only known local staging/publication markers at startup."""
         outcomes: list[dict[str, str]] = []
@@ -1735,6 +1764,7 @@ class PersistenceService:
 
         source_db = source / "sandy.db" if source.is_dir() else source
         safety_path: Path | None = None
+        target: Path | None = None
         try:
             if replace_live:
                 live = self.state.database_path
@@ -1782,7 +1812,9 @@ class PersistenceService:
                     / f"sandy-restored-{uuid4().hex}.db"
                 )
                 target = self._validate_restore_target(target)
+                self._fault("before_restore_copy")
                 shutil.copy2(source_db, target)
+                self._fault("after_restore_copy")
                 self._set_private_permissions(target)
                 recheck = self.validate_backup(target, require_manifest=False)
                 if not recheck.get("valid"):
@@ -1807,6 +1839,8 @@ class PersistenceService:
             self.record_event("restore_completed", result.to_dict())
             return result
         except Exception as exc:  # noqa: BLE001
+            if not replace_live and target is not None and target.exists():
+                target.unlink(missing_ok=True)
             self.record_event(
                 "restore_failed",
                 {"error": type(exc).__name__, "detail": str(exc)[:200]},
@@ -1819,6 +1853,187 @@ class PersistenceService:
                 safety_backup=str(safety_path) if safety_path else None,
                 error=str(exc)[:500],
             )
+
+    def prune_backups(self, *, keep_last: int = 1, dry_run: bool = True) -> dict[str, Any]:
+        """Bounded retention for verified local artifacts only."""
+        if keep_last < 1:
+            raise PersistenceError("keep_last must retain at least one backup")
+        lock = self._acquire_retention_lock()
+        try:
+            rows = self.state.fetch_all(
+                """
+                SELECT backup_id, backup_path, created_at, checksum
+                FROM backup_records
+                WHERE validated=1 AND status='backup_validated'
+                ORDER BY created_at DESC, backup_id DESC
+                """
+            )
+            verified: list[tuple[Any, ...]] = []
+            data_root = self.config.data_dir.expanduser().resolve()
+            approved_roots = {
+                (data_root / "backups").resolve(strict=False),
+                (data_root / "exports").resolve(strict=False),
+            }
+            for row in rows:
+                path = Path(row[1])
+                try:
+                    self._reject_symlink_components(path)
+                    resolved = path.resolve(strict=False)
+                    if not any(resolved == root or root in resolved.parents for root in approved_roots):
+                        continue
+                except (OSError, PersistenceError):
+                    continue
+                publication = self._read_publication_state(path) if path.is_dir() else None
+                if publication and publication.get("state") == "REGISTERED" and self.validate_backup(path).get("valid"):
+                    verified.append(row)
+            # The lock covers the validation/decision/retirement window. A
+            # concurrent prune therefore cannot independently select the same
+            # artifact set and remove the last selectable artifact.
+            retained = verified[:keep_last]
+            candidates = verified[keep_last:]
+            retired: list[str] = []
+            deletion_failures: list[str] = []
+            if not dry_run and candidates:
+                # Retire metadata first, atomically. If this fails, no physical
+                # deletion occurs and every candidate remains selectable.
+                with self.state.transaction() as connection:
+                    for row in candidates:
+                        connection.execute(
+                            "UPDATE backup_records SET validated=0, status='retired' "
+                            "WHERE backup_id=? AND validated=1 AND status='backup_validated'",
+                            (row[0],),
+                        )
+                for row in candidates:
+                    path = Path(row[1])
+                    try:
+                        shutil.rmtree(path)
+                        retired.append(str(path))
+                    except (OSError, shutil.Error):
+                        # Logical retirement is safe; failed physical cleanup
+                        # leaves no selectable artifact but does not erase the
+                        # retained last-good artifact. Report it explicitly.
+                        deletion_failures.append(str(path))
+            else:
+                retired = [str(row[1]) for row in candidates]
+            return {
+                "status": "INCOMPLETE" if deletion_failures else "PASS",
+                "dry_run": dry_run,
+                "verified_count": len(verified),
+                "retained": [str(row[1]) for row in retained],
+                "candidates": [str(row[1]) for row in candidates],
+                "retired": retired,
+                "deletion_failures": deletion_failures,
+                "physical_space_reclaimed": bool(retired and not dry_run),
+                "last_good_protected": bool(retained),
+            }
+        finally:
+            self._release_retention_lock(lock)
+
+    def recovery_coverage_report(self, database_path: Path | str | None = None) -> dict[str, Any]:
+        """Report recoverable SQLite state separately from external dependencies."""
+        path = Path(database_path) if database_path else self.state.database_path
+        try:
+            connection = self._alternate_read_only_connection(path)
+            try:
+                tables = self._alternate_table_names(connection)
+            finally:
+                connection.close()
+        except (OSError, sqlite3.Error) as exc:
+            return {"status": "FAIL", "reason": type(exc).__name__}
+        groups = {
+            "identity_runtime_infrastructure": sorted(name for name in tables if name in {"system_state", "runtime_instances", "infrastructure_nodes", "infrastructure_events", "backup_records"}),
+            "security": sorted(name for name in tables if name.startswith("security_")),
+            "agency": sorted(name for name in tables if name.startswith(("action", "capabilit", "phase6_", "agent_"))),
+            "memory_graph": sorted(name for name in tables if name.startswith(("memor", "knowledge", "world_", "personal_"))),
+            "preferences": sorted(name for name in tables if "preference" in name or name == "personality_profiles"),
+            "calendar": sorted(name for name in tables if name.startswith("sandy_calendar")),
+        }
+        return {
+            "status": "PASS",
+            "sqlite_tables": sorted(tables),
+            "recoverable_sqlite_groups": groups,
+            "external_dependencies": [
+                {"name": "OS permissions/providers", "status": "EXTERNALLY_DEFERRED"},
+                {"name": "process memory and active sessions", "status": "EXTERNALLY_DEFERRED"},
+                {"name": "external provider/account state", "status": "EXTERNALLY_DEFERRED"},
+            ],
+            "agency_replay": False,
+        }
+
+    def scan_backup_privacy(
+        self,
+        backup_path: Path | str | None = None,
+        *,
+        report_paths: tuple[Path | str, ...] = (),
+    ) -> dict[str, Any]:
+        """Scan bounded metadata/diagnostic surfaces without exposing matches."""
+        patterns = (
+            re.compile(r"(?i)(api[_-]?key|password|secret|access[_-]?token|authorization)\s*[:=]"),
+            re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+        )
+        surfaces: list[tuple[str, str]] = []
+        incomplete: list[str] = []
+
+        def add_surface(name: str, content: str) -> None:
+            if len(surfaces) >= PRIVACY_SCAN_MAX_SURFACES:
+                incomplete.append("surface_limit")
+                return
+            if len(content.encode("utf-8", errors="replace")) > PRIVACY_SCAN_MAX_BYTES_PER_SURFACE:
+                incomplete.append(f"oversized:{name}")
+                return
+            surfaces.append((name, content))
+
+        if backup_path is not None:
+            root = Path(backup_path)
+            if not root.exists() or root.is_symlink():
+                incomplete.append("backup_path_unreadable")
+            for filename in ("manifest.json", PUBLICATION_STATE_FILENAME):
+                path = root / filename
+                if not path.exists() or path.is_symlink() or not path.is_file():
+                    incomplete.append(f"missing_or_unreadable:{filename}")
+                    continue
+                try:
+                    content = path.read_text(encoding="utf-8")
+                    if len(content.encode("utf-8", errors="replace")) <= PRIVACY_SCAN_MAX_BYTES_PER_SURFACE:
+                        try:
+                            json.loads(content)
+                        except json.JSONDecodeError:
+                            incomplete.append(f"malformed:{filename}")
+                    add_surface(filename, content)
+                except OSError:
+                    incomplete.append(f"unreadable:{filename}")
+        if self._table_exists("backup_records"):
+            total = self.state.fetch_one("SELECT COUNT(*) FROM backup_records")
+            if total and int(total[0]) > PRIVACY_SCAN_MAX_SURFACES:
+                incomplete.append("backup_records_limit")
+            for row in self.state.fetch_all("SELECT backup_id, backup_path, created_at, schema_version, sandy_version, checksum, validated, status, identity_id FROM backup_records LIMIT ?", (PRIVACY_SCAN_MAX_SURFACES,)):
+                add_surface("backup_records", json.dumps(row, default=str))
+        if self._table_exists("infrastructure_events"):
+            total = self.state.fetch_one("SELECT COUNT(*) FROM infrastructure_events")
+            if total and int(total[0]) > PRIVACY_SCAN_MAX_SURFACES:
+                incomplete.append("infrastructure_events_limit")
+            for row in self.state.fetch_all("SELECT event_type, details, created_at FROM infrastructure_events LIMIT ?", (PRIVACY_SCAN_MAX_SURFACES,)):
+                add_surface("infrastructure_events", json.dumps(row, default=str))
+        for report_path in report_paths:
+            path = Path(report_path)
+            if not path.is_file() or path.is_symlink():
+                incomplete.append(f"missing_or_unreadable:{path.name}")
+                continue
+            try:
+                add_surface(str(path.name), path.read_text(encoding="utf-8"))
+            except OSError:
+                incomplete.append(f"unreadable:{path.name}")
+        violations = [name for name, content in surfaces if any(pattern.search(content) for pattern in patterns)]
+        status = "INCOMPLETE" if incomplete else ("FINDINGS" if violations else "PASS")
+        return {
+            "status": status,
+            "surfaces_checked": sorted({name for name, _ in surfaces}),
+            "violation_count": len(violations),
+            "violating_surfaces": sorted(set(violations)),
+            "incomplete_reasons": sorted(set(incomplete)),
+            "coverage": ["manifest.json", PUBLICATION_STATE_FILENAME, "backup_records", "infrastructure_events", "supplied reports"],
+            "excluded": ["SQLite database contents", "process memory", "external provider/account state"],
+        }
 
     def export_state(
         self,

@@ -823,6 +823,156 @@ def test_alternate_verifier_requires_manifest_and_never_starts_runtime(kernel, d
     assert kernel.persistence.current_runtime.runtime_id == before_runtime
 
 
+def test_last_good_backup_is_protected_by_retention(kernel, data_dir: Path) -> None:
+    backup = kernel.persistence.create_backup(
+        data_dir / "backups" / "only-good", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    assert backup.success
+    preview = kernel.persistence.prune_backups(keep_last=1)
+    assert preview["last_good_protected"] is True
+    assert preview["candidates"] == []
+    assert Path(backup.backup_path).exists()
+
+
+def test_retention_only_retires_owned_verified_artifacts(kernel, data_dir: Path) -> None:
+    first = kernel.persistence.create_backup(
+        data_dir / "backups" / "retention-one", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    kernel.state.set("retention-marker", "new")
+    second = kernel.persistence.create_backup(
+        data_dir / "backups" / "retention-two", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    assert first.success and second.success
+    result = kernel.persistence.prune_backups(keep_last=1, dry_run=False)
+    assert result["last_good_protected"] is True
+    assert Path(second.backup_path).exists()
+    assert not Path(first.backup_path).exists()
+    assert kernel.state.fetch_one(
+        "SELECT status, validated FROM backup_records WHERE backup_id=?", (first.backup_id,)
+    ) == ("retired", 0)
+    assert kernel.state.database_path.exists()
+
+
+def test_recovery_coverage_separates_sqlite_and_external_state(kernel) -> None:
+    report = kernel.persistence.recovery_coverage_report()
+    assert report["status"] == "PASS"
+    assert "security" in report["recoverable_sqlite_groups"]
+    assert "calendar" in report["recoverable_sqlite_groups"]
+    assert all(item["status"] == "EXTERNALLY_DEFERRED" for item in report["external_dependencies"])
+    assert report["agency_replay"] is False
+
+
+def test_backup_privacy_scan_is_bounded_and_does_not_expose_matches(kernel, data_dir: Path) -> None:
+    report_path = data_dir / "diagnostic-report.txt"
+    report_path.write_text("api_key=do-not-export\n", encoding="utf-8")
+    safe = kernel.persistence.scan_backup_privacy(report_paths=(report_path,))
+    assert safe["status"] == "FINDINGS"
+    assert safe["violation_count"] == 1
+    assert "do-not-export" not in json.dumps(safe)
+
+    clean = kernel.persistence.scan_backup_privacy()
+    assert clean["status"] == "PASS"
+
+
+def test_backup_privacy_scan_reports_incomplete_inputs(kernel, data_dir: Path) -> None:
+    malformed = data_dir / "malformed.json"
+    malformed.write_text("{not-json", encoding="utf-8")
+    oversized = data_dir / "oversized.txt"
+    oversized.write_text("x" * 70_000, encoding="utf-8")
+
+    report = kernel.persistence.scan_backup_privacy(
+        report_paths=(malformed, oversized, data_dir / "missing.txt")
+    )
+
+    assert report["status"] == "INCOMPLETE"
+    assert any(reason.startswith("oversized:") for reason in report["incomplete_reasons"])
+    assert any(reason.startswith("missing_or_unreadable:") for reason in report["incomplete_reasons"])
+    assert "SQLite database contents" in report["excluded"]
+
+
+def test_retention_reports_physical_cleanup_failure_without_losing_last_good(
+    kernel, data_dir: Path, monkeypatch
+) -> None:
+    first = kernel.persistence.create_backup(
+        data_dir / "backups" / "cleanup-first", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    kernel.state.set("retention-cleanup-marker", "new")
+    second = kernel.persistence.create_backup(
+        data_dir / "backups" / "cleanup-second", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    assert first.success and second.success
+
+    import src.sandy.infrastructure.persistence.persistence as persistence_module
+
+    original_rmtree = persistence_module.shutil.rmtree
+
+    def fail_old(path, *args, **kwargs):
+        if Path(path) == Path(first.backup_path):
+            raise OSError("simulated cleanup failure")
+        return original_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(persistence_module.shutil, "rmtree", fail_old)
+    result = kernel.persistence.prune_backups(keep_last=1, dry_run=False)
+
+    assert result["status"] == "INCOMPLETE"
+    assert result["last_good_protected"] is True
+    assert result["physical_space_reclaimed"] is False
+    assert Path(second.backup_path).exists()
+    assert Path(first.backup_path).exists()
+    assert kernel.state.fetch_one(
+        "SELECT status, validated FROM backup_records WHERE backup_id=?", (first.backup_id,)
+    ) == ("retired", 0)
+
+
+def test_restore_copy_failure_cleans_alternate_target(kernel, data_dir: Path) -> None:
+    backup = kernel.persistence.create_backup(
+        data_dir / "backups" / "restore-copy-failure", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    def fail(point: str) -> None:
+        if point == "after_restore_copy":
+            raise RuntimeError("copy interrupted")
+    service = PersistenceService(
+        kernel.state, kernel.config, security_service=kernel.security,
+        fault_injector=BackupFaultInjector(fail),
+    )
+    target = data_dir / "restore-copy-failure.db"
+    result = service.restore_backup(
+        backup.backup_path, target_database=target, actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    assert result.success is False
+    assert not target.exists()
+
+
+def test_concurrent_same_destination_is_bounded_to_one_publication(kernel, data_dir: Path) -> None:
+    barrier = threading.Barrier(2)
+
+    def pause(point: str) -> None:
+        if point == "before_publication":
+            barrier.wait(timeout=5)
+
+    services = [
+        PersistenceService(
+            kernel.state, kernel.config, security_service=kernel.security,
+            fault_injector=BackupFaultInjector(pause),
+        )
+        for _ in range(2)
+    ]
+    destination = data_dir / "backups" / "same-destination"
+    results = []
+
+    def run(service: PersistenceService) -> None:
+        results.append(service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID))
+
+    threads = [threading.Thread(target=run, args=(service,)) for service in services]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert all(not thread.is_alive() for thread in threads)
+    assert sum(result.success for result in results) == 1
+    assert destination.exists()
+
+
 def test_restore_failure_preserves_current(kernel, data_dir: Path) -> None:
     live = kernel.state.database_path
     before = live.read_bytes()

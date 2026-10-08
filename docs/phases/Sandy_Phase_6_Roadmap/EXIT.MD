@@ -1,7 +1,7 @@
 # Phase 6 Exit — Verification and Manual Acceptance
 
-**Status:** Stage C repository evidence recorded; official closure awaits a
-clean post-capacity regression rerun and owner sign-off.
+**Status:** Stage F Gate 3 officially closed by owner approval on 2026-10-09;
+this is not production authorization.
 
 See `STAGE_C_ACCEPTANCE_REPORT.MD` for the implementation inventory, provider
 matrix, recovery evidence, manual trail, and current environment blocker.
@@ -100,3 +100,59 @@ verify supported external actions through registered executors. It can handle
 timeouts, retries, partial completion, cancellation, recovery, and revocation
 truthfully. It still cannot autonomously alter its own permissions or bypass
 user approval and governance controls.
+
+## 6. Gate 3 backup and restore closure evidence
+
+Gate 3 remains `VERIFY_TO_ALTERNATE` only. No live database replacement,
+external provider activation, or production deployment is authorized by this
+document.
+
+Evidence documents:
+
+- `GATE_3_MILESTONE_1_EVIDENCE.MD`
+- `GATE_3_MILESTONE_2_FINAL_VERIFICATION.MD`
+- `GATE_3_MILESTONE_3_FINAL_VERIFICATION.MD`
+- `GATE_3_MILESTONE_4_EVIDENCE.MD`
+- `GATE_3_RUNBOOK.MD`
+
+The Milestone 4 closure audit additionally verifies serialized retention,
+last-good-backup protection, explicit physical-cleanup outcomes, bounded
+privacy scan outcomes (`PASS`, `FINDINGS`, `INCOMPLETE`), and the distinction
+between SQLite recovery coverage and deferred external state. Technical
+evidence remains separate from owner approval.
+
+Technical result:
+
+```text
+Milestone 1: PASS
+Milestone 2: PASS
+Milestone 3: PASS
+Milestone 4: PASS
+Gate 3 technical recommendation: READY_FOR_OWNER_SIGN_OFF
+Gate 3 owner sign-off: APPROVED
+Gate 3 official closure: APPROVED
+```
+
+Repository evidence command:
+
+```bash
+PYTHONPATH=src:. ./.venv/bin/pytest -q -rs
+```
+
+The final recorded regression result and exact skips are in
+`GATE_3_MILESTONE_4_EVIDENCE.MD`. Deferred external dependencies remain
+explicitly classified as `EXTERNALLY_DEFERRED`, including native Phase 4
+providers, OS permissions, active provider sessions, and external account
+state.
+
+## 7. Gate 3 owner sign-off fields
+
+These fields are intentionally separate from technical test results:
+
+| Decision | Owner | Date | Result | Notes |
+| --- | --- | --- | --- | --- |
+| Milestones 1–3 technical evidence reviewed | Project owner | 2026-10-09 | APPROVED | Previously reviewed technical evidence |
+| Milestone 4 technical evidence reviewed | Project owner | 2026-10-09 | APPROVED | Final closure audit reviewed |
+| Gate 3 official closure approved | Project owner | 2026-10-09 | APPROVED | Limited to local VERIFY_TO_ALTERNATE guarantees |
+| Gate 4 implementation authorized | | | NOT_AUTHORIZED | |
+| Production deployment authorized | | | NOT_AUTHORIZED | |

@@ -7,6 +7,8 @@ import json
 import stat
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ from src.sandy.infrastructure.persistence import (
     PersistenceError,
     PersistenceService,
     BackupLimits,
+    BackupFaultInjector,
     REQUIRED_SCHEMA_VERSION,
 )
 from src.sandy.security.authorization import SYSTEM_PRINCIPAL_ID, USER_PRINCIPAL_ID
@@ -403,6 +406,273 @@ def test_backup_artifact_limit_fails_closed(kernel, data_dir: Path) -> None:
     )
     assert result.success is False
     assert "size limit" in (result.error or "")
+
+
+def test_backup_publication_is_atomic_and_registered(kernel, data_dir: Path) -> None:
+    destination = data_dir / "backups" / "published"
+    result = kernel.persistence.create_backup(
+        destination, actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    assert result.success is True
+    assert not any(p.name.startswith(".sandy-staging-") for p in destination.parent.iterdir())
+    publication = json.loads((destination / ".publication.json").read_text())
+    assert publication["state"] == "REGISTERED"
+    assert kernel.persistence._is_registered_backup(destination)
+
+
+def test_registration_failure_leaves_unselectable_published_artifact(kernel, data_dir: Path) -> None:
+    def fail(point: str) -> None:
+        if point == "before_registration":
+            raise RuntimeError("registration unavailable")
+
+    service = PersistenceService(
+        kernel.state,
+        kernel.config,
+        security_service=kernel.security,
+        fault_injector=BackupFaultInjector(fail),
+    )
+    destination = data_dir / "backups" / "unregistered"
+    result = service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success is False
+    assert destination.exists()
+    publication = json.loads((destination / ".publication.json").read_text())
+    assert publication["state"] == "UNREGISTERED"
+    assert service._is_registered_backup(destination) is False
+    restored = service.restore_backup(
+        destination,
+        target_database=data_dir / "unregistered-target.db",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    assert restored.success is False
+    assert "not registered" in (restored.error or "")
+    outcomes = service.reconcile_backup_publication()
+    assert {item["state"] for item in outcomes} == {"registered"}
+    restored = service.restore_backup(
+        destination,
+        target_database=data_dir / "registered-after-restart.db",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    assert restored.success is True
+
+
+def test_interrupted_publication_is_reconciled_without_selection(kernel, data_dir: Path) -> None:
+    staging = data_dir / "backups" / ".sandy-staging-interrupted"
+    staging.mkdir(parents=True)
+    (staging / "sandy.db").write_bytes(b"partial")
+    outcomes = kernel.persistence.reconcile_backup_publication()
+    assert {item["state"] for item in outcomes} == {"staging_removed"}
+    assert not staging.exists()
+
+
+def test_restart_reconciles_published_but_unregistered_artifact(kernel, data_dir: Path) -> None:
+    artifact = data_dir / "backups" / "published-before-registration"
+    artifact.mkdir(parents=True)
+    (artifact / ".publication.json").write_text(
+        json.dumps({"publication_version": 1, "state": "PUBLISHING"}),
+        encoding="utf-8",
+    )
+    outcomes = kernel.persistence.reconcile_backup_publication()
+    assert {item["state"] for item in outcomes} == {"invalid_unregistered"}
+    state = json.loads((artifact / ".publication.json").read_text())
+    assert state["state"] == "UNREGISTERED"
+    assert kernel.persistence._is_registered_backup(artifact) is False
+
+
+def test_publication_fault_before_rename_removes_staging(kernel, data_dir: Path) -> None:
+    def fail(point: str) -> None:
+        if point == "before_publication":
+            raise RuntimeError("rename interrupted")
+
+    service = PersistenceService(
+        kernel.state,
+        kernel.config,
+        security_service=kernel.security,
+        fault_injector=BackupFaultInjector(fail),
+    )
+    destination = data_dir / "backups" / "interrupted"
+    result = service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success is False
+    assert not destination.exists()
+    assert not any(p.name.startswith(".sandy-staging-") for p in destination.parent.iterdir())
+
+
+def test_crash_during_state_publication_leaves_staging_for_reconciliation(kernel, data_dir: Path) -> None:
+    def crash(point: str) -> None:
+        if point == "after_publication_state_replace":
+            raise KeyboardInterrupt("state publication interrupted")
+
+    service = PersistenceService(
+        kernel.state, kernel.config, security_service=kernel.security,
+        fault_injector=BackupFaultInjector(crash),
+        backup_limits=BackupLimits(min_free_bytes=0),
+    )
+    destination = data_dir / "backups" / "state-crash"
+    with pytest.raises(KeyboardInterrupt):
+        service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    staging = [p for p in destination.parent.iterdir() if p.name.startswith(".sandy-staging-")]
+    assert len(staging) == 1
+    outcomes = kernel.persistence.reconcile_backup_publication()
+    assert {item["state"] for item in outcomes} == {"staging_removed"}
+    assert not staging[0].exists()
+
+
+def test_publication_sync_failure_never_reports_success(kernel, data_dir: Path) -> None:
+    def fail(point: str) -> None:
+        if point == "directory_sync":
+            raise OSError("simulated fsync failure")
+
+    service = PersistenceService(
+        kernel.state,
+        kernel.config,
+        security_service=kernel.security,
+        fault_injector=BackupFaultInjector(fail),
+        backup_limits=BackupLimits(min_free_bytes=0),
+    )
+    destination = data_dir / "backups" / "sync-failure"
+    result = service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success is False
+    assert not destination.exists()
+
+
+def test_crash_after_rename_is_revalidated_and_registered(kernel, data_dir: Path) -> None:
+    def crash(point: str) -> None:
+        if point == "after_publication":
+            raise KeyboardInterrupt("simulated process crash")
+
+    service = PersistenceService(
+        kernel.state, kernel.config, security_service=kernel.security,
+        fault_injector=BackupFaultInjector(crash),
+        backup_limits=BackupLimits(min_free_bytes=0),
+    )
+    destination = data_dir / "backups" / "crash-after-rename"
+    with pytest.raises(KeyboardInterrupt):
+        service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert destination.exists()
+    assert kernel.persistence._is_registered_backup(destination) is False
+
+    outcomes = kernel.persistence.reconcile_backup_publication()
+    assert {item["state"] for item in outcomes} == {"registered"}
+    assert kernel.persistence._is_registered_backup(destination) is True
+
+
+def test_crash_after_registration_reconciles_state_file(kernel, data_dir: Path) -> None:
+    def crash(point: str) -> None:
+        if point == "after_registration":
+            raise KeyboardInterrupt("simulated process crash")
+
+    service = PersistenceService(
+        kernel.state, kernel.config, security_service=kernel.security,
+        fault_injector=BackupFaultInjector(crash),
+        backup_limits=BackupLimits(min_free_bytes=0),
+    )
+    destination = data_dir / "backups" / "crash-after-registration"
+    with pytest.raises(KeyboardInterrupt):
+        service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert destination.exists()
+    assert service._is_registered_backup(destination) is True
+    (destination / ".publication.json").unlink()
+    outcomes = service.reconcile_backup_publication()
+    assert {item["state"] for item in outcomes} == {"registered"}
+    assert json.loads((destination / ".publication.json").read_text())["state"] == "REGISTERED"
+
+
+def test_destination_appearing_before_atomic_publish_fails_without_overwrite(kernel, data_dir: Path) -> None:
+    destination = data_dir / "backups" / "concurrent-destination"
+
+    def appear(point: str) -> None:
+        if point == "before_publication":
+            destination.mkdir()
+
+    service = PersistenceService(
+        kernel.state, kernel.config, security_service=kernel.security,
+        fault_injector=BackupFaultInjector(appear),
+        backup_limits=BackupLimits(min_free_bytes=0),
+    )
+    result = service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success is False
+    assert list(destination.iterdir()) == []
+
+
+def test_corrupt_publication_state_never_overrides_invalid_artifact(kernel, data_dir: Path) -> None:
+    destination = data_dir / "backups" / "invalid-state"
+    result = kernel.persistence.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success
+    kernel.state.execute("DELETE FROM backup_records WHERE backup_path=?", (str(destination),))
+    (destination / "sandy.db").write_bytes(b"corrupt")
+    (destination / ".publication.json").write_text("{truncated", encoding="utf-8")
+    outcomes = kernel.persistence.reconcile_backup_publication()
+    assert {item["state"] for item in outcomes} == {"invalid_unregistered"}
+    assert kernel.persistence._is_registered_backup(destination) is False
+    restored = kernel.persistence.restore_backup(
+        destination,
+        target_database=data_dir / "invalid-state-target.db",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    assert restored.success is False
+
+
+def test_backup_progress_cancellation_is_bounded_and_cleans_up(kernel, data_dir: Path) -> None:
+    def cancel(point: str) -> None:
+        if point == "backup_progress":
+            raise RuntimeError("cancelled")
+
+    service = PersistenceService(
+        kernel.state,
+        kernel.config,
+        security_service=kernel.security,
+        fault_injector=BackupFaultInjector(cancel),
+        backup_limits=BackupLimits(min_free_bytes=0),
+    )
+    destination = data_dir / "backups" / "cancelled"
+    result = service.create_backup(destination, actor_principal_id=SYSTEM_PRINCIPAL_ID)
+    assert result.success is False
+    assert not destination.exists()
+    assert not any(p.name.startswith(".sandy-staging-") for p in destination.parent.iterdir())
+
+
+def test_wal_backup_is_consistent_while_transaction_is_open(kernel, data_dir: Path) -> None:
+    ready = threading.Event()
+    release = threading.Event()
+
+    def writer() -> None:
+        with kernel.state.transaction() as tx:
+            tx.execute(
+                "INSERT INTO system_state (key, value) VALUES (?, ?)",
+                ("wal-in-flight", "yes"),
+            )
+            ready.set()
+            release.wait(timeout=5)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    assert ready.wait(timeout=5)
+    destination = data_dir / "backups" / "wal-consistent"
+    result = kernel.persistence.create_backup(
+        destination, actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    release.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert result.success is True
+    assert kernel.persistence.validate_backup(destination)["valid"] is True
+
+
+def test_size_aware_free_space_budget_fails_closed(kernel, data_dir: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "src.sandy.infrastructure.persistence.persistence.shutil.disk_usage",
+        lambda _path: shutil._ntuple_diskusage(1_000_000, 500_000, 100),
+    )
+    service = PersistenceService(
+        kernel.state,
+        kernel.config,
+        security_service=kernel.security,
+        backup_limits=BackupLimits(min_free_bytes=1_073_741_824),
+    )
+    with pytest.raises(PersistenceError, match="free space"):
+        service.create_backup(
+            data_dir / "backups" / "insufficient-budget",
+            actor_principal_id=SYSTEM_PRINCIPAL_ID,
+        )
 
 
 def test_invalid_backup_rejected(kernel, data_dir: Path) -> None:

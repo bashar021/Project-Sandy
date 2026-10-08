@@ -7,11 +7,17 @@ import json
 import os
 import shutil
 import sqlite3
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
+
+try:  # POSIX hosts (including the reference macOS host).
+    import fcntl
+except ImportError:  # pragma: no cover - platform dependent
+    fcntl = None
 
 from src.sandy.core.configuration import SandyConfig
 from src.sandy.infrastructure.persistence.state import SandyState
@@ -23,6 +29,8 @@ BACKUP_MANIFEST_VERSION = 1
 BACKUP_MAX_ARTIFACT_BYTES = 1_073_741_824
 BACKUP_MAX_MANIFEST_BYTES = 65_536
 BACKUP_MIN_FREE_BYTES = 16_777_216
+PUBLICATION_STATE_FILENAME = ".publication.json"
+PUBLICATION_STAGING_PREFIX = ".sandy-staging-"
 LOCAL_NODE_ID = "node-local"
 LOCAL_NODE_TYPE = "local-machine"
 
@@ -241,6 +249,13 @@ class BackupLimits:
 
 
 @dataclass(frozen=True)
+class BackupFaultInjector:
+    """Test-only fault hooks; production callers leave this unset."""
+
+    callback: Callable[[str], None]
+
+
+@dataclass(frozen=True)
 class RecoveryStatus:
     status: str  # clean | interrupted | recovered | degraded | failed
     previous_runtime_id: str | None
@@ -292,16 +307,22 @@ class PersistenceService:
         *,
         security_service: Any | None = None,
         backup_limits: BackupLimits | None = None,
+        fault_injector: BackupFaultInjector | None = None,
     ) -> None:
         self.state = state
         self.config = config or SandyConfig(data_dir=state.database_path.parent)
         self.security_service = security_service
         self.backup_limits = backup_limits or BackupLimits()
+        self.fault_injector = fault_injector
         self.current_runtime: RuntimeInstance | None = None
         self.last_recovery: RecoveryStatus | None = None
         self.last_integrity: IntegrityReport | None = None
         self.last_backup: BackupResult | None = None
         self._initialized = False
+
+    def _fault(self, point: str) -> None:
+        if self.fault_injector is not None:
+            self.fault_injector.callback(point)
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -317,6 +338,7 @@ class PersistenceService:
                 f"Schema migration failed: {result.error or 'unknown error'}"
             )
         self._ensure_local_node()
+        self.reconcile_backup_publication()
         self._initialized = True
         return result
 
@@ -955,6 +977,162 @@ class PersistenceService:
                 raise PersistenceError("backup path contains a symlink")
             current = current.parent
 
+    def _fsync_file(self, path: Path) -> None:
+        """Flush a file before publication; unsupported filesystems fail closed."""
+        try:
+            self._fault("file_sync")
+            with path.open("rb") as handle:
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise PersistenceError("backup file synchronization failed") from exc
+
+    def _fsync_directory(self, path: Path) -> None:
+        """Flush directory metadata where the host supports directory fsync."""
+        try:
+            self._fault("directory_sync")
+            descriptor = os.open(path, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        except OSError as exc:
+            # Windows and some filesystems do not expose directory fsync. The
+            # publication remains atomic, but its durability is explicitly
+            # weaker and must not be reported as stronger than the host allows.
+            if os.name == "nt":
+                return
+            raise PersistenceError("backup directory synchronization failed") from exc
+
+    def _write_publication_state(self, root: Path, state: str, *, error: str | None = None) -> None:
+        payload = {
+            "publication_version": 1,
+            "artifact_id": root.name,
+            "state": state,
+            "updated_at": _now(),
+        }
+        if error:
+            payload["error_code"] = error
+        path = root / PUBLICATION_STATE_FILENAME
+        if path.is_symlink():
+            raise PersistenceError("publication state path is a symlink")
+        temporary = root / f"{PUBLICATION_STATE_FILENAME}.tmp-{uuid4().hex}"
+        try:
+            temporary.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+            self._set_private_permissions(temporary)
+            self._fsync_file(temporary)
+            self._fault("before_publication_state_replace")
+            os.replace(temporary, path)
+            self._fault("after_publication_state_replace")
+            self._fsync_directory(root)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _read_publication_state(self, root: Path) -> dict[str, Any] | None:
+        path = root / PUBLICATION_STATE_FILENAME
+        if not path.exists() or path.is_symlink():
+            return None
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _acquire_publication_lock(self, parent: Path) -> int:
+        """Serialize Sandy publishers; external writers remain outside this guarantee."""
+        if fcntl is None:
+            raise PersistenceError("atomic no-overwrite publication is unsupported on this host")
+        lock_path = parent / ".sandy-publication.lock"
+        self._reject_symlink_components(lock_path)
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            return descriptor
+        except OSError as exc:
+            os.close(descriptor)
+            raise PersistenceError("could not acquire backup publication lock") from exc
+
+    def _release_publication_lock(self, descriptor: int) -> None:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+    def reconcile_backup_publication(self) -> list[dict[str, str]]:
+        """Reconcile only known local staging/publication markers at startup."""
+        outcomes: list[dict[str, str]] = []
+        roots = (self.config.data_dir / "backups", self.config.data_dir / "exports")
+        for root in roots:
+            if not root.is_dir() or root.is_symlink():
+                continue
+            for candidate in root.iterdir():
+                if candidate.is_symlink():
+                    continue
+                if candidate.is_dir() and candidate.name.startswith(PUBLICATION_STAGING_PREFIX):
+                    shutil.rmtree(candidate, ignore_errors=False)
+                    outcomes.append({"path": str(candidate), "state": "staging_removed"})
+                    continue
+                if not candidate.is_dir():
+                    continue
+                state = self._read_publication_state(candidate)
+                registered = self._is_registered_backup(candidate)
+                validation = self.validate_backup(candidate)
+                if not validation.get("valid"):
+                    if state and state.get("state") != "REGISTERED":
+                        try:
+                            self._write_publication_state(candidate, "UNREGISTERED", error="invalid_artifact")
+                        except PersistenceError:
+                            pass
+                    outcomes.append({"path": str(candidate), "state": "invalid_unregistered"})
+                    continue
+
+                # Publication state is advisory. A valid manifest, checksum,
+                # identity, schema, and SQLite integrity check are required
+                # before a missing metadata row can be repaired.
+                manifest = validation.get("manifest") or {}
+                state_name = state.get("state") if state else None
+                if registered and state_name == "REGISTERED":
+                    continue
+                if registered or state_name in {"PUBLISHING", "PUBLISHED", "UNREGISTERED"}:
+                    try:
+                        if not registered:
+                            self.state.execute(
+                                """
+                                INSERT INTO backup_records (
+                                    backup_id, backup_path, created_at, schema_version,
+                                    sandy_version, checksum, validated, status, identity_id
+                                ) VALUES (?, ?, ?, ?, ?, ?, 1, 'backup_validated', ?)
+                                """,
+                                (
+                                    str(manifest["artifact_id"]),
+                                    str(candidate),
+                                    str(manifest["created_at"]),
+                                    int(manifest["schema_version"]),
+                                    str(manifest["sandy_version"]),
+                                    str(manifest["checksum_sha256"]),
+                                    validation.get("identity_id"),
+                                ),
+                            )
+                        self._write_publication_state(candidate, "REGISTERED")
+                        outcomes.append({"path": str(candidate), "state": "registered"})
+                    except (KeyError, TypeError, ValueError, PersistenceError, sqlite3.Error):
+                        try:
+                            self._write_publication_state(candidate, "UNREGISTERED", error="registration_reconciliation_failed")
+                        except PersistenceError:
+                            pass
+                        outcomes.append({"path": str(candidate), "state": "unregistered"})
+                else:
+                    # Missing/corrupt state without an existing authoritative
+                    # row is never silently promoted.
+                    outcomes.append({"path": str(candidate), "state": "unregistered"})
+        return outcomes
+
+    def _is_registered_backup(self, root: Path) -> bool:
+        row = self.state.fetch_one(
+            "SELECT 1 FROM backup_records WHERE backup_path=? AND validated=1 AND status='backup_validated'",
+            (str(root),),
+        )
+        return row is not None
+
     def _validate_backup_destination(self, destination: Path) -> Path:
         data_root = self.config.data_dir.expanduser().resolve()
         self._reject_symlink_components(destination)
@@ -967,10 +1145,8 @@ class PersistenceService:
             raise PersistenceError("backup destination must remain inside an approved Sandy root")
         if resolved == self.state.database_path.resolve():
             raise PersistenceError("backup destination cannot be the live database")
-        if destination.exists() and not destination.is_dir():
-            raise PersistenceError("backup destination must be a directory")
-        if destination.exists() and any(destination.iterdir()):
-            raise PersistenceError("backup destination must be empty")
+        if destination.exists():
+            raise PersistenceError("backup destination already exists")
         destination.parent.mkdir(parents=True, exist_ok=True)
         free_bytes = shutil.disk_usage(destination.parent).free
         if free_bytes < self.backup_limits.min_free_bytes:
@@ -1058,21 +1234,36 @@ class PersistenceService:
         )
         dest_root = Path(dest_root)
         self._validate_backup_destination(dest_root)
+        operation_deadline = time.monotonic() + self.backup_limits.max_duration_seconds
+        staging = dest_root.parent / f"{PUBLICATION_STAGING_PREFIX}{backup_id}"
+        if staging.exists():
+            raise PersistenceError("backup staging path already exists")
         self.record_event(
             "backup_started",
             {"backup_id": backup_id, "destination": str(dest_root)},
         )
         try:
-            dest_root.mkdir(parents=True, exist_ok=True)
-            self._set_private_permissions(dest_root)
-            db_path = dest_root / "sandy.db"
-            self._sqlite_backup_to(db_path)
+            staging.mkdir(parents=True, exist_ok=False)
+            self._set_private_permissions(staging)
+            self._fault("staging_created")
+            db_path = staging / "sandy.db"
+            source_size = self.state.database_path.stat().st_size
+            required_free = max(
+                self.backup_limits.min_free_bytes,
+                max(source_size, 1) * 2 + self.backup_limits.min_free_bytes,
+            )
+            if shutil.disk_usage(staging.parent).free < required_free:
+                raise PersistenceError("backup destination does not have enough size-aware free space")
+            self._check_backup_deadline(operation_deadline)
+            self._sqlite_backup_to(db_path, deadline=operation_deadline)
             self._set_private_permissions(db_path)
+            self._check_backup_deadline(operation_deadline)
+            self._fault("snapshot_complete")
             if db_path.stat().st_size > self.backup_limits.max_artifact_bytes:
                 raise PersistenceError("backup artifact exceeds configured size limit")
 
             # Validate the SQLite snapshot before a manifest exists.
-            validation = self.validate_backup(dest_root, require_manifest=False)
+            validation = self.validate_backup(staging, require_manifest=False)
             if not validation["valid"]:
                 self.record_event(
                     "backup_failed",
@@ -1112,14 +1303,39 @@ class PersistenceService:
                 "excluded_state": ["process memory", "active provider sessions"],
             }
             manifest_path = dest_root / "manifest.json"
+            manifest_path = staging / "manifest.json"
             manifest_text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
             if len(manifest_text.encode("utf-8")) > self.backup_limits.max_manifest_bytes:
                 raise PersistenceError("backup manifest exceeds configured size limit")
             manifest_path.write_text(manifest_text, encoding="utf-8")
             self._set_private_permissions(manifest_path)
-            validation = self.validate_backup(dest_root, expected_identity_id=identity_id)
+            self._fsync_file(db_path)
+            self._fsync_file(manifest_path)
+            self._fsync_directory(staging)
+            self._check_backup_deadline(operation_deadline)
+            validation = self.validate_backup(staging, expected_identity_id=identity_id)
             if not validation["valid"]:
                 raise PersistenceError(validation["reason"])
+            self._check_backup_deadline(operation_deadline)
+            self._write_publication_state(staging, "PUBLISHING")
+            self._fault("before_publication")
+            self._check_backup_deadline(operation_deadline)
+            self._fsync_directory(staging.parent)
+            lock = self._acquire_publication_lock(dest_root.parent)
+            try:
+                # Recheck while Sandy's publisher lock is held. os.replace is
+                # atomic, but has overwrite semantics; never overwrite a
+                # destination that appeared during preparation.
+                if dest_root.exists() or dest_root.is_symlink():
+                    raise PersistenceError("backup destination appeared before publication")
+                os.replace(staging, dest_root)
+            finally:
+                self._release_publication_lock(lock)
+            self._fault("after_publication")
+            self._fsync_directory(dest_root.parent)
+            self._write_publication_state(dest_root, "PUBLISHED")
+            self._fault("before_registration")
+            self._check_backup_deadline(operation_deadline)
             self.state.execute(
                 """
                 INSERT INTO backup_records (
@@ -1137,12 +1353,14 @@ class PersistenceService:
                     identity_id,
                 ),
             )
+            self._fault("after_registration")
+            self._write_publication_state(dest_root, "REGISTERED")
             result = BackupResult(
                 success=True,
                 status="backup_validated",
                 backup_id=backup_id,
                 backup_path=str(dest_root),
-                manifest_path=str(manifest_path),
+                manifest_path=str(dest_root / "manifest.json"),
                 schema_version=schema_version,
                 checksum=checksum,
                 validated=True,
@@ -1153,6 +1371,24 @@ class PersistenceService:
             self.record_event("backup_validated", {"backup_id": backup_id})
             return result
         except Exception as exc:  # noqa: BLE001
+            if staging.exists() and staging.is_dir():
+                shutil.rmtree(staging, ignore_errors=True)
+            owned_publication = False
+            manifest_candidate = dest_root / "manifest.json"
+            if manifest_candidate.is_file() and not manifest_candidate.is_symlink():
+                try:
+                    manifest_value = json.loads(
+                        manifest_candidate.read_text(encoding="utf-8"),
+                        object_pairs_hook=_reject_duplicate_manifest_keys,
+                    )
+                    owned_publication = manifest_value.get("artifact_id") == backup_id
+                except (OSError, ValueError):
+                    owned_publication = False
+            if owned_publication and dest_root.is_dir() and not self._is_registered_backup(dest_root):
+                try:
+                    self._write_publication_state(dest_root, "UNREGISTERED", error=type(exc).__name__)
+                except Exception:  # noqa: BLE001
+                    pass
             self.record_event(
                 "backup_failed",
                 {"backup_id": backup_id, "error": type(exc).__name__},
@@ -1271,6 +1507,21 @@ class PersistenceService:
                 safety_backup=None,
                 error=str(validation.get("reason")),
             )
+        if source.is_dir():
+            publication = self._read_publication_state(source)
+            if not publication or publication.get("state") != "REGISTERED" or not self._is_registered_backup(source):
+                self.record_event(
+                    "restore_failed",
+                    {"reason": "Backup publication is not registered"},
+                )
+                return RestoreResult(
+                    success=False,
+                    status="restore_failed",
+                    source_backup=str(source),
+                    target_database=None,
+                    safety_backup=None,
+                    error="Backup publication is not registered",
+                )
 
         source_db = source / "sandy.db" if source.is_dir() else source
         safety_path: Path | None = None
@@ -1533,13 +1784,24 @@ class PersistenceService:
         )
         return row[0] if row else "none"
 
-    def _sqlite_backup_to(self, destination: Path) -> None:
+    def _check_backup_deadline(self, deadline: float) -> None:
+        if time.monotonic() >= deadline:
+            raise PersistenceError("backup operation timed out")
+
+    def _sqlite_backup_to(self, destination: Path, *, deadline: float | None = None) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
         source = self.state._connect()
         try:
             dest = sqlite3.connect(destination)
             try:
-                source.backup(dest)
+                def progress(status: int, remaining: int, total: int) -> None:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise PersistenceError("backup operation timed out")
+                    # A deterministic test fault can cancel the native backup
+                    # at a real progress boundary without a worker thread.
+                    self._fault("backup_progress")
+
+                source.backup(dest, pages=100, progress=progress, sleep=0.01)
                 dest.commit()
             finally:
                 dest.close()

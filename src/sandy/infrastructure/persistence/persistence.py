@@ -1471,6 +1471,216 @@ class PersistenceService:
         except (OSError, sqlite3.Error) as exc:
             return {"valid": False, "reason": f"Cannot validate backup: {type(exc).__name__}"}
 
+    def _alternate_read_only_connection(self, database_path: Path) -> sqlite3.Connection:
+        connection = sqlite3.connect(f"file:{database_path}?mode=ro", uri=True)
+        connection.execute("PRAGMA query_only = ON")
+        connection.execute("PRAGMA foreign_keys = ON")
+        # Hold one read transaction for the complete logical comparison. This
+        # prevents a changing source from being compared across mixed snapshots.
+        connection.execute("BEGIN")
+        return connection
+
+    def _alternate_table_names(self, connection: sqlite3.Connection) -> set[str]:
+        return {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        }
+
+    def _alternate_table_digest(
+        self, connection: sqlite3.Connection, table_name: str
+    ) -> tuple[int, str]:
+        # Names originate from sqlite_master, never caller input. Quoting still
+        # keeps the read-only verifier safe against unusual stored identifiers.
+        quoted = '"' + table_name.replace('"', '""') + '"'
+        digest = hashlib.sha256()
+        count = 0
+        row_digests: list[str] = []
+        for row in connection.execute(f"SELECT * FROM {quoted}"):
+            values = []
+            for value in row:
+                if value is None:
+                    values.append({"type": "null"})
+                elif isinstance(value, bool):
+                    values.append({"type": "integer", "value": int(value)})
+                elif isinstance(value, int):
+                    values.append({"type": "integer", "value": value})
+                elif isinstance(value, float):
+                    values.append({"type": "real", "value": repr(value)})
+                elif isinstance(value, (bytes, bytearray, memoryview)):
+                    values.append({"type": "blob", "value": bytes(value).hex()})
+                elif isinstance(value, str):
+                    values.append({"type": "text", "value": value})
+                else:
+                    values.append({"type": type(value).__name__, "value": repr(value)})
+            normalized = json.dumps(values, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            row_digests.append(hashlib.sha256(normalized).hexdigest())
+            count += 1
+        # Sorting row digests makes comparison independent of SQLite row order
+        # while retaining duplicate rows because duplicates remain duplicated.
+        for row_digest in sorted(row_digests):
+            digest.update(row_digest.encode("ascii"))
+            digest.update(b"\n")
+        return count, digest.hexdigest()
+
+    def verify_alternate(
+        self,
+        database_path: Path | str,
+        *,
+        source_backup: Path | str | None = None,
+        expected_manifest: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Verify an alternate database without constructing a Sandy runtime.
+
+        This method is deliberately persistence-only. Security authorization is
+        performed by ``restore_backup`` before it creates an alternate target;
+        this verifier performs no authorization writes, runtime registration,
+        provider initialization, Agency dispatch, or durable event recording.
+        """
+        target = Path(database_path).expanduser()
+        try:
+            self._reject_symlink_components(target)
+            if target.is_symlink() or not target.is_file():
+                return {"valid": False, "status": "FAIL", "reason": "Alternate target is not a regular file"}
+            if target.resolve() == self.state.database_path.resolve():
+                return {"valid": False, "status": "FAIL", "reason": "Alternate target aliases live database"}
+        except OSError:
+            return {"valid": False, "status": "FAIL", "reason": "Alternate target path is unsafe"}
+
+        source_db: Path | None = None
+        source_validation: dict[str, Any] | None = None
+        manifest = expected_manifest
+        if source_backup is not None:
+            source_root = Path(source_backup).expanduser()
+            source_validation = self.validate_backup(source_root)
+            if not source_validation.get("valid"):
+                return {
+                    "valid": False,
+                    "status": "FAIL",
+                    "reason": f"Source backup is invalid: {source_validation.get('reason')}",
+                    "side_effects": "NONE",
+                }
+            source_db = source_root / "sandy.db" if source_root.is_dir() else source_root
+            manifest = expected_manifest or source_validation.get("manifest")
+
+        if not manifest:
+            return {
+                "valid": False,
+                "status": "BLOCKED",
+                "reason": "Expected source manifest is required",
+                "side_effects": "NONE",
+            }
+        try:
+            target_validation = self.validate_backup(target, require_manifest=False)
+            if not target_validation.get("valid"):
+                return {
+                    "valid": False,
+                    "status": "FAIL",
+                    "reason": target_validation.get("reason"),
+                    "side_effects": "NONE",
+                }
+            if _sha256_file(target) != manifest.get("checksum_sha256"):
+                return {
+                    "valid": False,
+                    "status": "FAIL",
+                    "reason": "Alternate checksum does not match source manifest",
+                    "side_effects": "NONE",
+                }
+            if source_validation is not None:
+                if target_validation.get("identity_id") != source_validation.get("identity_id"):
+                    return {
+                        "valid": False,
+                        "status": "FAIL",
+                        "reason": "Alternate identity does not match source",
+                        "side_effects": "NONE",
+                    }
+                if target_validation.get("schema_version") != source_validation.get("schema_version"):
+                    return {
+                        "valid": False,
+                        "status": "FAIL",
+                        "reason": "Alternate schema does not match source",
+                        "side_effects": "NONE",
+                    }
+            if source_db is None:
+                source_db = target
+            if source_db.resolve() == target.resolve():
+                return {
+                    "valid": False,
+                    "status": "FAIL",
+                    "reason": "Verification target must be separate from source",
+                    "side_effects": "NONE",
+                }
+
+            source_connection = self._alternate_read_only_connection(source_db)
+            target_connection = self._alternate_read_only_connection(target)
+            try:
+                source_tables = self._alternate_table_names(source_connection)
+                target_tables = self._alternate_table_names(target_connection)
+                if source_tables != target_tables:
+                    return {
+                        "valid": False,
+                        "status": "FAIL",
+                        "reason": "Alternate table set does not match source",
+                        "side_effects": "NONE",
+                        "missing_tables": sorted(source_tables - target_tables),
+                        "unexpected_tables": sorted(target_tables - source_tables),
+                    }
+                table_results: dict[str, dict[str, Any]] = {}
+                for table_name in sorted(source_tables):
+                    source_count, source_digest = self._alternate_table_digest(source_connection, table_name)
+                    target_count, target_digest = self._alternate_table_digest(target_connection, table_name)
+                    table_results[table_name] = {
+                        "source_rows": source_count,
+                        "alternate_rows": target_count,
+                        "equal": source_count == target_count and source_digest == target_digest,
+                    }
+                    if not table_results[table_name]["equal"]:
+                        return {
+                            "valid": False,
+                            "status": "FAIL",
+                            "reason": f"Logical records differ in {table_name}",
+                            "side_effects": "NONE",
+                            "tables": table_results,
+                        }
+            finally:
+                source_connection.close()
+                target_connection.close()
+
+            groups = {
+                "security": sorted(name for name in source_tables if name.startswith("security_")),
+                "agency": sorted(name for name in source_tables if name.startswith(("action", "capabilit", "phase6_", "agent_"))),
+                "memory": sorted(name for name in source_tables if name.startswith(("memor", "knowledge"))),
+                "graph": sorted(name for name in source_tables if name.startswith(("world_", "personal_"))),
+                "preferences": sorted(name for name in source_tables if "preference" in name or name == "personality_profiles"),
+                "calendar": sorted(name for name in source_tables if name.startswith("sandy_calendar")),
+                "identity_runtime_infrastructure": sorted(name for name in source_tables if name in {"system_state", "runtime_instances", "infrastructure_nodes", "infrastructure_events", "backup_records"}),
+            }
+            unknown_outcome_tables = [
+                name for name in source_tables
+                if name in {"action_outcomes", "phase6_outcome_revisions", "phase6_reconciliation_cases"}
+            ]
+            return {
+                "valid": True,
+                "status": "PASS",
+                "integrity": "ok",
+                "schema_version": target_validation.get("schema_version"),
+                "identity_id": target_validation.get("identity_id"),
+                "tables": table_results,
+                "continuity_groups": groups,
+                "unknown_external_effect_records_preserved": bool(unknown_outcome_tables),
+                "agency_replay": False,
+                "providers_activated": False,
+                "side_effects": "NONE",
+            }
+        except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
+            return {
+                "valid": False,
+                "status": "FAIL",
+                "reason": f"Alternate verification failed: {type(exc).__name__}",
+                "side_effects": "NONE",
+            }
+
     def restore_backup(
         self,
         backup_path: Path | str,
@@ -1579,6 +1789,12 @@ class PersistenceService:
                     target.unlink(missing_ok=True)
                     raise PersistenceError(
                         f"Restored copy invalid: {recheck.get('reason')}"
+                    )
+                verification = self.verify_alternate(target, source_backup=source)
+                if not verification.get("valid"):
+                    target.unlink(missing_ok=True)
+                    raise PersistenceError(
+                        f"Alternate verification failed: {verification.get('reason')}"
                     )
 
             result = RestoreResult(

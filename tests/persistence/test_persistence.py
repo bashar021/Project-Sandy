@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -701,6 +702,125 @@ def test_restore_to_alternate_preserves_live(kernel, data_dir: Path) -> None:
     assert target.exists()
     assert live_path.exists()
     assert live_path.stat().st_size == live_size
+
+
+def test_alternate_verifier_is_read_only_and_reports_continuity(kernel, data_dir: Path) -> None:
+    backup = kernel.persistence.create_backup(
+        data_dir / "backups" / "verify-alternate",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    target = data_dir / "verify-alternate.db"
+    shutil.copy2(Path(backup.backup_path) / "sandy.db", target)
+    live_bytes = kernel.state.database_path.read_bytes()
+    events_before = kernel.persistence.list_events(limit=500)
+    report = kernel.persistence.verify_alternate(
+        target, source_backup=backup.backup_path
+    )
+    assert report["valid"] is True
+    assert report["side_effects"] == "NONE"
+    assert report["agency_replay"] is False
+    assert report["providers_activated"] is False
+    assert report["continuity_groups"]["security"]
+    assert report["continuity_groups"]["identity_runtime_infrastructure"]
+    assert kernel.state.database_path.read_bytes() == live_bytes
+    assert kernel.persistence.list_events(limit=500) == events_before
+
+
+def test_alternate_verifier_rejects_corrupt_and_incompatible_targets(kernel, data_dir: Path) -> None:
+    backup = kernel.persistence.create_backup(
+        data_dir / "backups" / "verify-failures",
+        actor_principal_id=SYSTEM_PRINCIPAL_ID,
+    )
+    target = data_dir / "verify-failures.db"
+    shutil.copy2(Path(backup.backup_path) / "sandy.db", target)
+    target.write_bytes(b"not a database")
+    corrupt = kernel.persistence.verify_alternate(target, source_backup=backup.backup_path)
+    assert corrupt["valid"] is False
+    assert corrupt["side_effects"] == "NONE"
+
+    incompatible = data_dir / "verify-incompatible.db"
+    shutil.copy2(Path(backup.backup_path) / "sandy.db", incompatible)
+    manifest = json.loads((Path(backup.backup_path) / "manifest.json").read_text())
+    manifest["checksum_sha256"] = "0" * 64
+    mismatch = kernel.persistence.verify_alternate(
+        incompatible, source_backup=backup.backup_path, expected_manifest=manifest
+    )
+    assert mismatch["valid"] is False
+    assert "checksum" in (mismatch["reason"] or "").lower()
+
+
+def test_alternate_verifier_requires_exact_source_artifact(kernel, data_dir: Path) -> None:
+    first = kernel.persistence.create_backup(
+        data_dir / "backups" / "source-one", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    kernel.state.set("milestone3-source-marker", "second")
+    second = kernel.persistence.create_backup(
+        data_dir / "backups" / "source-two", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    assert first.success and second.success
+    target = data_dir / "source-two.db"
+    shutil.copy2(Path(second.backup_path) / "sandy.db", target)
+    report = kernel.persistence.verify_alternate(target, source_backup=first.backup_path)
+    assert report["valid"] is False
+    assert "checksum" in (report["reason"] or "").lower()
+
+
+def test_alternate_digest_is_typed_order_independent_and_preserves_duplicates(kernel, data_dir: Path) -> None:
+    paths = [data_dir / "rows-a.db", data_dir / "rows-b.db", data_dir / "rows-c.db"]
+    rows = [(None, b"blob", 7, 1.5, "text"), (None, b"blob", 7, 1.5, "text"), ("x", b"y", 8, 2.0, "z")]
+    for path, values in zip(paths[:2], (rows, list(reversed(rows)))):
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE values_table (a, b, c, d, e)")
+        connection.executemany("INSERT INTO values_table VALUES (?, ?, ?, ?, ?)", values)
+        connection.commit()
+        connection.close()
+    first = kernel.persistence._alternate_read_only_connection(paths[0])
+    second = kernel.persistence._alternate_read_only_connection(paths[1])
+    try:
+        assert kernel.persistence._alternate_table_digest(first, "values_table") == kernel.persistence._alternate_table_digest(second, "values_table")
+    finally:
+        first.close()
+
+    connection = sqlite3.connect(paths[2])
+    connection.execute("CREATE TABLE values_table (a, b, c, d, e)")
+    connection.executemany("INSERT INTO values_table VALUES (?, ?, ?, ?, ?)", rows[:-1])
+    connection.commit()
+    connection.close()
+    third = kernel.persistence._alternate_read_only_connection(paths[2])
+    try:
+        assert kernel.persistence._alternate_table_digest(third, "values_table") != kernel.persistence._alternate_table_digest(second, "values_table")
+    finally:
+        third.close()
+        second.close()
+
+
+def test_alternate_verifier_has_executable_side_effect_sentinels(kernel, data_dir: Path, monkeypatch) -> None:
+    backup = kernel.persistence.create_backup(
+        data_dir / "backups" / "side-effect-sentinel", actor_principal_id=SYSTEM_PRINCIPAL_ID
+    )
+    target = data_dir / "side-effect-sentinel.db"
+    shutil.copy2(Path(backup.backup_path) / "sandy.db", target)
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("alternate verifier attempted a side effect")
+
+    monkeypatch.setattr(kernel.state, "execute", fail)
+    monkeypatch.setattr(kernel.persistence, "record_event", fail)
+    report = kernel.persistence.verify_alternate(target, source_backup=backup.backup_path)
+    assert report["valid"] is True
+    assert report["side_effects"] == "NONE"
+    assert report["agency_replay"] is False
+    assert report["providers_activated"] is False
+
+
+def test_alternate_verifier_requires_manifest_and_never_starts_runtime(kernel, data_dir: Path) -> None:
+    target = data_dir / "no-source.db"
+    shutil.copy2(kernel.state.database_path, target)
+    before_runtime = kernel.persistence.current_runtime.runtime_id
+    report = kernel.persistence.verify_alternate(target)
+    assert report["valid"] is False
+    assert report["status"] == "BLOCKED"
+    assert kernel.persistence.current_runtime.runtime_id == before_runtime
 
 
 def test_restore_failure_preserves_current(kernel, data_dir: Path) -> None:

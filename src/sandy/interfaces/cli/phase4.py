@@ -20,6 +20,12 @@ def handle_phase4_request(sandy: Any, text: str) -> str | None:
     normalized = text.strip()
     command_text = normalized.rstrip(".!?").strip()
     lowered = command_text.casefold()
+    if lowered in {"health", "sandy health", "system health", "diagnostics", "system diagnostics"}:
+        report = sandy.operational_health()
+        lines = ["Sandy operational health:"]
+        for component, observation in report["components"].items():
+            lines.append(f"- {component}: {observation['status']} ({observation['reason_code']})")
+        return "\n".join(lines)
     calendar_response = _handle_calendar(sandy, command_text, lowered)
     if calendar_response is not None:
         return calendar_response

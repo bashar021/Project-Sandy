@@ -5,11 +5,21 @@ import atexit
 from src.sandy.core.kernel.kernel import create_kernel
 from src.sandy.cognition.memory.memory import tokenize
 from src.sandy.interfaces.cli.phase4 import handle_phase4_request
+from src.sandy.operations.observability import new_correlation_id
 
 
 def main() -> None:
-    sandy = create_kernel()
-    sandy.start()
+    try:
+        sandy = create_kernel()
+        sandy.start()
+    except Exception as exc:  # noqa: BLE001
+        # Bootstrap diagnostics must remain useful even when the normal
+        # persistence/event path could not initialize. Do not print raw errors.
+        print(
+            "Sandy startup blocked safely: "
+            f"{type(exc).__name__} (correlation={new_correlation_id()})"
+        )
+        return
     atexit.register(sandy.shutdown)
 
     print()
@@ -120,6 +130,9 @@ def main() -> None:
 
         except Exception as exc:
             print(f"Sandy: [error] {exc}")
+
+    sandy.shutdown()
+    print("Sandy shutdown: clean")
 
 
 if __name__ == "__main__":

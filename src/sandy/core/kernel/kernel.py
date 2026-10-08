@@ -63,6 +63,12 @@ from src.sandy.cognition.orchestration.action_intelligence import (
 from src.sandy.cognition.orchestration.model_context import ModelContextLimits
 from src.sandy.security.authorization.security import SecurityService
 from src.sandy.infrastructure.persistence.state import SandyState
+from src.sandy.operations.observability import (
+    HealthRegistry,
+    OperationalEventSink,
+    OperationalHealth,
+    ProbeCoordinator,
+)
 
 
 class SandyKernel:
@@ -168,6 +174,9 @@ class SandyKernel:
         self.fusion = fusion
         self._started = False
         self._shutdown_done = False
+        self.observability_sink = OperationalEventSink(persistence)
+        self.health_registry = HealthRegistry(self.observability_sink)
+        self.probe_coordinator = ProbeCoordinator(self.observability_sink)
 
     def start(self) -> None:
         # Persistence foundation already initialized in create_kernel.
@@ -205,6 +214,13 @@ class SandyKernel:
         if self.persistence.current_runtime is not None:
             print(f"Runtime ID: {self.persistence.current_runtime.runtime_id}")
         print(f"Schema version: {self.persistence.get_schema_version()}")
+        diagnostics = self.startup_diagnostics()
+        print(f"Database health: {diagnostics['database_status']}")
+        print(f"Recovery status: {diagnostics['recovery_status']}")
+        print(f"Model status: {diagnostics['model_status']}")
+        print(f"Local calendar: {diagnostics['local_calendar_status']}")
+        print(f"Agency status: {diagnostics['agency_status']}")
+        self._record_startup_health()
 
         startup_memory_id = f"startup-{self.identity.identity_id}"
 
@@ -220,10 +236,74 @@ class SandyKernel:
         if self._shutdown_done:
             return
         self.persistence.end_runtime(clean=True)
+        self.probe_coordinator.close()
         self._shutdown_done = True
 
     def health(self) -> dict:
         return self.persistence.health().to_dict()
+
+    def startup_diagnostics(self) -> dict[str, str]:
+        """Return safe startup facts; never performs provider or Agency actions."""
+        health = self.persistence.health()
+        if health.database_status in {"failed", "unavailable"}:
+            raise RuntimeError("essential persistence health check failed")
+        return {
+            "database_status": health.database_status,
+            "schema_status": health.migration_status,
+            "recovery_status": self.persistence.last_recovery.status if self.persistence.last_recovery else "unknown",
+            "model_status": "configured" if self.config.model_provider else "unavailable",
+            "local_calendar_status": "available" if self.calendar is not None else "unavailable",
+            "agency_status": "enabled" if self.agency.agency_enabled else "disabled",
+        }
+
+    def _record_startup_health(self) -> None:
+        diagnostics = self.startup_diagnostics()
+        self.health_registry.observe(
+            component="persistence", status=(OperationalHealth.AVAILABLE if diagnostics["database_status"] == "healthy" else OperationalHealth.DEGRADED),
+            source="PersistenceService", provenance={"authority": "persistence"},
+            reason_code="ok" if diagnostics["database_status"] == "healthy" else "recovery_required",
+            freshness_seconds=60,
+        )
+        self.health_registry.observe(
+            component="model", status=OperationalHealth.AVAILABLE if diagnostics["model_status"] == "configured" else OperationalHealth.UNAVAILABLE,
+            source="SandyConfig", provenance={"authority": "configuration"},
+            reason_code="configured" if diagnostics["model_status"] == "configured" else "not_configured",
+            freshness_seconds=60,
+        )
+        self.health_registry.observe(
+            component="local_calendar", status=OperationalHealth.AVAILABLE,
+            source="CalendarService", provenance={"authority": "local_calendar"},
+            reason_code="ok", freshness_seconds=60,
+        )
+        self.health_registry.observe(
+            component="agency", status=OperationalHealth.AVAILABLE if diagnostics["agency_status"] == "enabled" else OperationalHealth.UNAVAILABLE,
+            source="AgencyService", provenance={"authority": "agency"},
+            reason_code="ok" if diagnostics["agency_status"] == "enabled" else "unavailable",
+            freshness_seconds=60,
+        )
+        # These are truthful, passive registry observations only. They do not
+        # request permissions, activate sensors, or claim live acceptance.
+        for component in ("screen", "audio", "location"):
+            self.health_registry.observe(
+                component=component, status=OperationalHealth.UNKNOWN,
+                source="provider-registry", provenance={"authority": "provider-registry"},
+                reason_code="not_configured", freshness_seconds=30,
+            )
+        self.health_registry.observe(
+            component="monitoring", status=self.observability_sink.health,
+            source="OperationalEventSink", provenance={"authority": "observability"},
+            reason_code=("ok" if self.observability_sink.health is OperationalHealth.AVAILABLE
+                         else "monitoring_degraded"), freshness_seconds=30,
+        )
+
+    def operational_health(self) -> dict[str, object]:
+        """Read-only health view; it cannot dispatch actions or activate providers."""
+        if not self.health_registry.snapshot():
+            self._record_startup_health()
+        return {
+            "runtime": self.startup_diagnostics(),
+            "components": self.health_registry.snapshot(),
+        }
 
 
 def create_kernel(

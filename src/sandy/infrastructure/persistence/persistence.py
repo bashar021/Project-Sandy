@@ -90,6 +90,16 @@ INFRASTRUCTURE_EVENT_TYPES = frozenset(
         "export_started",
         "export_completed",
         "export_failed",
+        "health_check",
+        "monitoring_error",
+        "provider_unavailable",
+        "permission_denied",
+        "timeout",
+        "database_error",
+        "schema_error",
+        "unknown_external_effect",
+        "configuration_error",
+        "dependency_unavailable",
     }
 )
 
@@ -1242,12 +1252,12 @@ class PersistenceService:
         details: dict[str, Any] | None = None,
         *,
         runtime_id: str | None = None,
-    ) -> None:
+    ) -> bool:
         if event_type not in INFRASTRUCTURE_EVENT_TYPES:
             # Soft-allow unknown for forward compatibility but store as-is only if known.
-            return
+            return False
         if not self._table_exists("infrastructure_events"):
-            return
+            return False
         event_id = f"ievt-{uuid4().hex}"
         rid = runtime_id or (
             self.current_runtime.runtime_id if self.current_runtime else None
@@ -1267,9 +1277,10 @@ class PersistenceService:
                     _now(),
                 ),
             )
+            return True
         except Exception:  # noqa: BLE001
             # Infrastructure events must not crash domain operations during early init.
-            pass
+            return False
 
     def list_events(self, *, limit: int = 50) -> list[dict[str, Any]]:
         if not self._table_exists("infrastructure_events"):

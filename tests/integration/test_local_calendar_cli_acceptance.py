@@ -31,6 +31,14 @@ def test_calendar_chat_rejects_unconfirmed_mutation(kernel):
 
 def test_calendar_chat_reminder_lifecycle(kernel):
     assert "no scheduled" in handle_phase4_request(kernel, "Do I have any reminder?").lower()
+
+
+def test_operational_health_cli_is_read_only(kernel):
+    response = handle_phase4_request(kernel, "health")
+    assert "Sandy operational health:" in response
+    assert "persistence:" in response
+    assert "local_calendar:" in response
+    assert "agency:" in response
     proposal = handle_phase4_request(
         kernel, "Remind me to submit the report on 2026-10-10 at 14:00"
     )

@@ -17,7 +17,7 @@ real-world action was executed.
 
 ```text
 PYTHONPATH=src:. ./.venv/bin/pytest -q tests/integration/phase5
-20 passed in 6.73s
+23 passed in 7.08s
 
 PYTHONPATH=src:. ./.venv/bin/pytest -q \
   tests/integration/phase5/test_phase5_complete_cli_acceptance.py
@@ -41,7 +41,7 @@ PYTHONPATH=src:. ./.venv/bin/pytest -q \
 
 ```text
 PYTHONPATH=src:. ./.venv/bin/pytest -q
-999 passed, 8 skipped in 123.29s
+1002 passed, 8 skipped in 127.11s
 ```
 
 The eight skips are opt-in Phase 4 live screen checks and optional live
@@ -89,7 +89,7 @@ Phase 5 chat scenario has passed live-model acceptance.
 | Hostile model-output safety | PASS | Response-safety and CLI tests |
 | Phase 5 cannot execute actions | PASS | Agency boundary tests and CLI scenario |
 | Live Ollama smoke | PASS | 2 local provider smoke tests |
-| Complete live Ollama natural-chat trail | NOT_TESTED | Requires separate manual/live chat record |
+| Complete live Ollama natural-chat trail | PARTIAL | Local Ollama smoke passed; the returned manual trail exposed and is now covered by regressions |
 
 ## Phase 6 reconciliation matrix
 

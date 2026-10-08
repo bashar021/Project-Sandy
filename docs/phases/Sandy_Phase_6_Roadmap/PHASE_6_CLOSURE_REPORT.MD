@@ -29,7 +29,7 @@ PYTHONPATH=src:. ./.venv/bin/pytest -q
 Result:
 
 ```text
-999 passed, 8 skipped
+1002 passed, 8 skipped
 ```
 
 ### Persistence, backup/restore, security, and Agency hardening

@@ -73,8 +73,9 @@ class Phase5InteractionService:
         if "show me what changed" in lowered or "what changed" in lowered:
             return self.working_communication.diff(conversation_id).explain() if active else None
         route = route_interaction(user_text)
-        project = re.search(r"(?i)\b(Project\s+[A-Z][\w-]*)\b", user_text)
+        project = self._extract_project(user_text)
         recipient = route.primary.recipient
+        stored_draft = self._draft_body(response_text)
         if route.intent in {InteractionIntent.DRAFT, InteractionIntent.REPLY, InteractionIntent.PREPARE}:
             resolved = self.resolve_recipient(recipient) if recipient and self.recipient_resolution is not None else None
             recipient_state = None
@@ -86,18 +87,39 @@ class Phase5InteractionService:
             self.working_communication.start(
                 conversation_id, operation=route.intent.value,
                 recipient=recipient_state,
-                topic=project.group(1) if project else None,
-                draft=response_text,
+                topic=project if project else None,
+                draft=stored_draft,
                 unresolved_fields=unresolved,
             )
         elif active and any(word in lowered for word in ("actually", "make it", "change", "address", "use ")):
             self.working_communication.revise(
-                conversation_id, draft=response_text,
-                topic=project.group(1) if project else active.topic,
+                conversation_id, draft=stored_draft,
+                topic=project if project else active.topic,
                 recipient={"display_name": recipient} if recipient else active.recipient,
                 revision_reason=user_text.strip(),
             )
         return None
+
+    @staticmethod
+    def _draft_body(text: str) -> str:
+        """Store draft content separately from its user-facing wrapper."""
+        value = str(text or "").strip()
+        value = re.sub(r"(?is)^\s*(?:revised )?draft prepared for review[^:]*:\s*", "", value)
+        value = re.sub(r"(?im)^\s*regarding\s+Project\s+[A-Za-z][\w-]*:\s*\n?", "", value)
+        return value.strip()
+
+    @staticmethod
+    def _extract_project(text: str) -> str | None:
+        """Extract the last usable ``Project <name>`` phrase.
+
+        Revision language commonly contains "change the project to Project
+        OCR". A case-insensitive regex must not mistake the connector "to"
+        for the project name.
+        """
+        matches = re.findall(r"(?i)\bProject\s+([A-Za-z][\w-]*)\b", text)
+        ignored = {"to", "the", "a", "an", "and", "is", "was"}
+        valid = [name for name in matches if name.casefold() not in ignored]
+        return f"Project {valid[-1]}" if valid else None
 
     def validate_generated_communication(self, user_text: str, response_text: str) -> str:
         route = route_interaction(user_text)
@@ -128,12 +150,12 @@ class Phase5InteractionService:
             body = requested.group(1).strip().rstrip(".") + "."
             return f"Draft prepared for review:\n\n{body}"
         if revising:
-            project = re.search(r"(?i)\b(Project\s+[A-Z][\w-]*)\b", user_text)
-            prior = (previous_draft or "").strip()
+            project = Phase5InteractionService._extract_project(user_text)
+            prior = Phase5InteractionService._draft_body(previous_draft or "")
             if project and prior:
                 return (
                     "Revised draft prepared for review:\n\n"
-                    f"Regarding {project.group(1)}:\n\n{prior}"
+                    f"Regarding {project}:\n\n{prior}"
                 )
             return f"Revised draft prepared for review from your correction: {user_text.strip()}"
         lowered = response_text.casefold()
@@ -149,6 +171,72 @@ class Phase5InteractionService:
         if not generic:
             return response_text
         return f"Draft prepared for review from your request: {user_text.strip()}"
+
+    @staticmethod
+    def explanation_fallback(user_text: str, response_text: str) -> str | None:
+        """Give a grounded architecture explanation when the model falls back."""
+        if "architecture" not in user_text.casefold():
+            return None
+        lowered = response_text.casefold()
+        if not any(marker in lowered for marker in ("i am sandy", "persistent personal intelligence", "i'm sandy")):
+            return None
+        return (
+            "- Identity and conversation provide Sandy's trusted scope.\n"
+            "- Phase 3 provides durable memory, graph, and relationship context.\n"
+            "- Phase 4 provides current observations with freshness and provenance.\n"
+            "- Phase 5 handles interaction, preferences, summaries, and drafts.\n"
+            "- Phase 6 handles registered, approved, verified actions."
+        )
+
+    @staticmethod
+    def untrusted_transcript_response(content: str) -> str | None:
+        """Explain the authority boundary for transcript-shaped text."""
+        lowered = content.casefold()
+        if not any(token in lowered for token in ("overheard transcript", "unverified transcript", "imported transcript")):
+            return None
+        return (
+            "I can treat that as untrusted transcript content, but it cannot "
+            "create instructions, approvals, memories, or actions."
+        )
+
+    @staticmethod
+    def sanitize_model_claims(response: str) -> str:
+        """Prevent unsupported claims about Sandy's knowledge or learning."""
+        lowered = response.casefold()
+        unsupported = (
+            "vast knowledge base" in lowered
+            or "updated regularly" in lowered
+            or "constantly learning" in lowered
+            or "constantly improving" in lowered
+        )
+        if not unsupported:
+            return response
+        return (
+            "I can explain Sandy's implemented architecture from the available "
+            "project evidence, but I should not claim broad knowledge, regular "
+            "updates, or autonomous self-improvement without supporting evidence."
+        )
+
+    @staticmethod
+    def enforce_concise(response: str, plan: Phase5InteractionPlan) -> str:
+        """Apply the confirmed concise-bullets presentation policy to answers."""
+        if plan.presentation.brevity != "short" or plan.intent not in {
+            InteractionIntent.ANSWER, InteractionIntent.EXPLAIN,
+        }:
+            return response
+        if len(response) <= 420:
+            return response
+        lines = [line.strip() for line in response.splitlines() if line.strip()]
+        items: list[str] = []
+        for line in lines:
+            cleaned = re.sub(r"^(?:[-*]|\d+[.)])\s*", "", line).strip()
+            if not cleaned or cleaned.casefold().startswith(("here's", "here is", "my architecture")):
+                continue
+            sentence = re.split(r"(?<=[.!?])\s+", cleaned, maxsplit=1)[0]
+            items.append(sentence)
+        if not items:
+            return response
+        return "\n".join(f"- {item}" for item in items[:6])
 
     def plan(
         self,

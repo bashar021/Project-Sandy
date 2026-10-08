@@ -31,14 +31,14 @@ deterministic; no external action is executed.
 
 ```text
 PYTHONPATH=src:. ./.venv/bin/pytest -q tests/integration/phase5
-20 passed in 6.73s
+23 passed in 7.08s
 ```
 
 The full repository regression also passed before the live-provider retry:
 
 ```text
 PYTHONPATH=src:. ./.venv/bin/pytest -q
-999 passed, 8 skipped in 174.24s
+1002 passed, 8 skipped in 127.11s
 ```
 
 The eight skips are opt-in live-provider checks: Phase 4 macOS live screen
@@ -79,7 +79,7 @@ only; they do not replace a complete natural-language Phase 5 manual chat
 trail. The current live-provider status is therefore:
 
 ```text
-LIVE OLLAMA SMOKE VERIFIED; FULL PHASE 5 LIVE CHAT ACCEPTANCE PENDING
+LIVE OLLAMA SMOKE VERIFIED; FULL PHASE 5 LIVE CHAT ACCEPTANCE PARTIALLY VERIFIED
 ```
 
 No model was installed or downloaded, and no external action was attempted.

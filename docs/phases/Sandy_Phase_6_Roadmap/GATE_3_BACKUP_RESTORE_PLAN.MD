@@ -793,7 +793,8 @@ Gate 3 may receive technical `PASS` only when:
 9. Sensitive data is absent from manifests, diagnostics, and reports.
 10. Focused tests and full regression pass, with every skip reconciled.
 11. Evidence is recorded in a Gate 3 report.
-12. Owner sign-off and production authorization remain separately pending.
+12. Gate 3 owner sign-off is APPROVED on 2026-10-09; Gate 4 and production
+    authorization remain NOT_AUTHORIZED.
 
 Final technical statuses:
 

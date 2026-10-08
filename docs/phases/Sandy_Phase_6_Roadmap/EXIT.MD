@@ -3,6 +3,9 @@
 **Status:** Stage F Gate 3 officially closed by owner approval on 2026-10-09;
 this is not production authorization.
 
+Gate 4: `NOT_STARTED` / `NOT_AUTHORIZED`. Production deployment and live
+database replacement: `NOT_AUTHORIZED`.
+
 See `STAGE_C_ACCEPTANCE_REPORT.MD` for the implementation inventory, provider
 matrix, recovery evidence, manual trail, and current environment blocker.
 
@@ -130,7 +133,7 @@ Milestone 3: PASS
 Milestone 4: PASS
 Gate 3 technical recommendation: READY_FOR_OWNER_SIGN_OFF
 Gate 3 owner sign-off: APPROVED
-Gate 3 official closure: APPROVED
+Gate 3 official closure: PASS — APPROVED within documented local recovery scope
 ```
 
 Repository evidence command:

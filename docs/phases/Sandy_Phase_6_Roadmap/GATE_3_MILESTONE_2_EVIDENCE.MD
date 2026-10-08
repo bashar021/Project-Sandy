@@ -4,14 +4,16 @@
 
 Milestone 2, **Consistent Backup and Atomic Publication**, was implemented
 under the explicit owner authorization recorded in
-`GATE_3_OWNER_APPROVAL.MD`. Milestones 3 and 4 were not started. No live
+`GATE_3_OWNER_APPROVAL.MD`. At the time of this evidence record, Milestones 3
+and 4 were not started. No live
 database replacement, external provider activation, native Phase 4 work, or
 production deployment was performed.
 
 Technical result: `PASS` for the implemented Milestone 2 scope.
 
-This technical result is separate from owner sign-off. It is not evidence that
-the deferred live-provider requirements or Milestones 3–4 are complete.
+This technical result is separate from owner sign-off. Gate 3 final owner
+acceptance was subsequently approved on 2026-10-09; this record does not alter
+the deferred live-provider requirements or the later Milestone 3–4 evidence.
 
 ## Files changed
 

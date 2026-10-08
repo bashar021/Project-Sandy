@@ -2,11 +2,13 @@
 
 ## Scope
 
-This is the final technical audit of Milestone 2 only. Milestones 3 and 4
-remain unstarted. No live database replacement, external provider, Agency
+This is the final technical audit of Milestone 2 only. At the time of this
+record, Milestones 3 and 4 remained unstarted. No live database replacement, external provider, Agency
 replay, Phase 4 native work, or production deployment was performed.
 
-Overall technical status: `PASS — IMPLEMENTATION COMPLETE, OWNER SIGN-OFF PENDING`.
+Overall technical status: `PASS — IMPLEMENTATION COMPLETE`.
+Gate 3 final owner acceptance was subsequently approved on 2026-10-09 in the
+owner approval record.
 
 ## A. Restart reconciliation
 
@@ -173,7 +175,7 @@ The eight skips are unchanged external/live tests:
 
 Milestone 2 technical status: `PASS`.
 
-Owner sign-off is still required. Milestone 3 and Milestone 4 must not begin
-without separate authorization. The documented platform limitation around
+Milestone 3 and Milestone 4 required separate authorization at the time of
+this record. The documented platform limitation around
 external non-Sandy writers and host-level uninterruptible syscalls remains a
 known limitation, not an unreported acceptance gap.

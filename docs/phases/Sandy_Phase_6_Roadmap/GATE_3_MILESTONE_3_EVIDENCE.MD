@@ -2,12 +2,13 @@
 
 ## Scope and status
 
-Milestone 3 was implemented under separate owner authorization. Milestone 4
-was not started. No live database replacement, normal Sandy runtime startup,
+Milestone 3 was implemented under separate owner authorization. At the time of
+this evidence record, Milestone 4 was not started. No live database replacement, normal Sandy runtime startup,
 provider activation, Agency dispatch, Agency replay, external provider, or
 production deployment was performed.
 
-Technical status: `PASS — IMPLEMENTATION COMPLETE, OWNER SIGN-OFF PENDING`.
+Technical status: `PASS — IMPLEMENTATION COMPLETE`.
+Gate 3 final owner acceptance was subsequently approved on 2026-10-09.
 
 ## Read-only verifier contract
 
@@ -111,7 +112,7 @@ provenance, explicit read transactions, and executable mutation sentinels.
 
 ## Remaining work
 
-Milestone 4 remains pending and includes resource/failure closure evidence,
-retention protection, wider recovery coverage, privacy scans, and final Gate 3
-closure documentation. External provider state and deferred Phase 4 native
-acceptance remain outside the SQLite verifier.
+The later Milestone 4 evidence covers resource/failure closure, retention
+protection, wider recovery coverage, privacy scans, and final Gate 3 closure
+documentation. External provider state and deferred Phase 4 native acceptance
+remain outside the SQLite verifier.

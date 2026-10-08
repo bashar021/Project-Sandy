@@ -2,9 +2,13 @@
 
 ## Status
 
-`PASS — technical implementation complete; owner sign-off pending`.
+`PASS — technical implementation complete`.
 
-Milestone 4 was not started. Verification remained `VERIFY_TO_ALTERNATE` only.
+Gate 3 final owner acceptance was subsequently approved on 2026-10-09 in the
+owner approval record.
+
+At the time of this record, Milestone 4 was not started. Verification remained
+`VERIFY_TO_ALTERNATE` only.
 No live database replacement, provider activation, Agency replay, or
 production deployment occurred.
 
@@ -99,8 +103,9 @@ provider tests requiring `SANDY_LIVE_ACCEPTANCE=1`, and four optional live
 model-provider tests requiring `SANDY_LIVE_MODEL_TESTS=1` (one also requires
 `GEMINI_API_KEY`). `git diff --check` passed.
 
-## Remaining Milestone 4 work
+## Later Milestone 4 evidence
 
-Milestone 4 still owns retention protection, broader recovery coverage,
-resource/failure closure evidence, privacy scans, final operational evidence,
-and Gate 3 closure documentation. No Milestone 4 implementation has begun.
+Milestone 4 subsequently covered retention protection, broader recovery
+coverage, resource/failure closure evidence, privacy scans, final operational
+evidence, and Gate 3 closure documentation. See
+`GATE_3_MILESTONE_4_EVIDENCE.MD`.

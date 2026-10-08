@@ -4,7 +4,7 @@
 
 ```text
 Milestone 1 technical status: PASS
-Owner sign-off: PENDING
+Owner sign-off: APPROVED as part of Gate 3 final owner acceptance on 2026-10-09
 Milestones 2–4: NOT_STARTED
 ```
 

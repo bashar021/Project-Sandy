@@ -2,7 +2,7 @@
 
 **Gate:** Restart and Agency Recovery  
 **Scope:** Integrated Milestones 1–5  
-**Technical status:** `READY_FOR_OWNER_REVIEW_WITH_LIMITATIONS`  
+**Technical status:** `PASS — repository-achievable local crash boundaries verified`
 **Owner sign-off:** `PENDING`  
 **Gate 5:** `NOT_STARTED / NOT_AUTHORIZED`  
 **Production deployment:** `NOT_AUTHORIZED`
@@ -16,10 +16,10 @@ live-provider validation, or authorization for live database replacement.
 | Milestone | Scope | Technical result | Evidence |
 | --- | --- | --- | --- |
 | 1 | Startup ownership, readiness barrier, and recovery contracts | `PASS` | Runtime lock, readiness guards, recovery idempotency tests |
-| 2 | Interrupted local writes and calendar recovery | `PASS` | SQLite/WAL, local calendar, mutation lifecycle tests |
-| 3 | Agency interruption and unknown-effect recovery | `PASS` | Phase 6 recovery and no-replay tests |
+| 2 | Interrupted local writes and calendar recovery | `PASS` | Calendar pre-commit and Agency-calendar commit-before-response have real subprocess evidence |
+| 3 | Agency interruption and unknown-effect recovery | `PASS` | Phase 6, compensation, legacy, invocation, executor, effect, and outcome boundaries have real evidence |
 | 4 | Capability-specific degraded recovery | `PASS` — repository scope | Deterministic provider lifecycle tests; live providers deferred |
-| 5 | Stress, regression, and closure evidence | `PASS` — repository scope | 100-cycle/crash-release harness and full regression |
+| 5 | Stress, regression, and closure evidence | `PASS` — repository scope | 20-test subprocess matrix, 100-cycle harness, and full regression pass |
 
 ## 2. Changed implementation files
 
@@ -32,6 +32,8 @@ live-provider validation, or authorization for live database replacement.
 | `src/sandy/cognition/context/calendar.py` | Calendar mutation readiness guard. |
 | `tests/integration/test_gate4_restart_agency_recovery.py` | Barrier, eight-process ownership, and recovery idempotency tests. |
 | `scripts/gate4_restart_acceptance.py` | Bounded 100-cycle restart stress harness. |
+| `scripts/gate4_crash_worker.py` | Test-only child process for real termination markers and fresh inspection. |
+| `tests/integration/test_gate4_process_crash_boundaries.py` | Real SIGKILL calendar commit/retry and owner-lock reacquisition tests. |
 | `tests/integration/test_local_calendar_cli_acceptance.py` | Explicit runtime lifecycle for calendar CLI acceptance. |
 | `tests/security/test_security.py` | Explicit clean shutdown before same-process restart checks. |
 | `tests/persistence/test_persistence.py` | Runtime lifecycle compatibility and interrupted-shutdown coverage. |
@@ -161,13 +163,13 @@ Result:
 
 ```bash
 PYTHONPATH=src:. ./.venv/bin/python \
-  scripts/gate4_restart_acceptance.py --cycles 100
+  scripts/gate4_restart_acceptance.py --cycles 100 --crash-check
 ```
 
 Result:
 
 ```json
-{"status":"PASS","cycles":100}
+{"status":"PASS","cycles":100,"elapsed_seconds":29.751,"runtime_rows":102,"recovery_decision_rows":0,"open_file_descriptors_after_run":238,"crash_release":"PASS","external_actions":false,"providers_activated":false}
 ```
 
 The harness uses isolated local state and does not activate sensors, providers,
@@ -182,7 +184,7 @@ PYTHONPATH=src:. ./.venv/bin/pytest -q -rs
 Result:
 
 ```text
-1075 passed, 8 skipped in 130.75s
+1095 passed, 8 skipped in 177.72s
 ```
 
 ## 7. Skipped and deferred tests
@@ -247,11 +249,16 @@ in-process fault injection. `NOT_TESTED` means no claim is made.
 | Before plan commit | Deterministic lifecycle tests | `NOT_TESTED` | No fresh-process kill at this exact boundary. |
 | After approval before reservation | Deterministic Agency tests | `NOT_TESTED` | No fresh-process kill at this exact boundary. |
 | After reservation before invocation | Deterministic recovery test | `PASS` — simulated boundary | Recovery key/CAS test; not a process-kill result. |
-| During executor invocation | Fake executor tests | `NOT_TESTED` | No external executor activated and no kill during invocation. |
+| After plan commit | `test_real_subprocess_agency_after_plan_commit_crash` | `PASS` | Child was SIGKILLed after plan persistence; fresh process found one plan and no dispatch, outcome, or executor entry. |
+| After approval before reservation | `test_real_subprocess_agency_after_approval_before_reservation_crash` | `PASS` | Child was SIGKILLed after approval persistence; fresh process found one approved plan and no dispatch or executor entry. |
+| After invocation marker commit | `test_real_subprocess_agency_after_invocation_marker_crash` | `PASS` | Child was SIGKILLed after the committed invoking marker; fresh recovery classified UNKNOWN_EXTERNAL_EFFECT; executor entries remained zero. |
+| During executor invocation | `test_real_subprocess_agency_during_fake_executor_crash` | `PASS` | Fake executor entered once, child was SIGKILLed while blocked, fresh recovery classified UNKNOWN_EXTERNAL_EFFECT; no replay. |
+| After simulated effect before outcome persistence | `test_real_subprocess_agency_after_simulated_effect_before_outcome_crash` | `PASS` | Simulated effect marker persisted before SIGKILL; fresh recovery classified UNKNOWN_EXTERNAL_EFFECT and no outcome was fabricated. |
+| After terminal outcome commit before response | `test_real_subprocess_agency_after_terminal_outcome_before_response_crash` | `PASS` | Outcome was committed before SIGKILL; fresh process preserved one terminal outcome and did not replay. |
 | After simulated effect before outcome persistence | Deterministic unknown-effect tests | `PASS` — simulated boundary | UNKNOWN/no-replay behavior; not live external-effect evidence. |
 | After outcome commit before response | Existing outcome/idempotency tests | `NOT_TESTED` | No fresh-process kill at response boundary. |
 | During calendar commit | Transaction tests | `NOT_TESTED` | No subprocess kill injected inside SQLite commit. |
-| After calendar commit before response | Calendar replay test | `PASS` — deterministic replay | Same identity returns the committed event; no subprocess kill. |
+| After calendar commit before response | `test_real_subprocess_calendar_commit_then_response_crash` | `PASS` | Child reached marker, was SIGKILLed, fresh process found exactly one event, and same-identity retry remained one event. |
 | During backup publication | Fault-injection tests | `PASS` — simulated boundary | Gate 3 fault injector covers publication transitions. |
 | During alternate verification | Read-only verifier tests | `NOT_TESTED` | No subprocess kill during verifier execution. |
 | During startup reconciliation | Recovery idempotency tests | `PASS` — fresh restart path | Repeated startup/recovery path; no kill mid-reconciliation. |
@@ -272,9 +279,8 @@ Agency, background, memory, security, and application mutation paths.
 ## 11. Acceptance decision
 
 ```text
-Gate 4 technical recommendation: READY_FOR_OWNER_REVIEW_WITH_LIMITATIONS
-Gate 4 technical evidence: PASS for implemented bounded paths; explicit
-NOT_TESTED items remain for exact mid-operation process crashes
+Gate 4 technical recommendation: PASS — repository-achievable local crash boundaries verified
+Gate 4 technical evidence: PASS within the isolated local/fake-executor scope
 Gate 4 owner sign-off: PENDING
 Gate 5: NOT_STARTED / NOT_AUTHORIZED
 Production deployment: NOT_AUTHORIZED
@@ -297,3 +303,36 @@ Windows validation, physical power-loss testing, or production readiness.
 | Gate 4 owner sign-off | | | PENDING | Separate explicit approval required |
 | Gate 5 authorization | | | NOT_AUTHORIZED | |
 | Production deployment authorization | | | NOT_AUTHORIZED | |
+
+## 13. Final crash-instrumentation execution addendum
+
+The earlier matrix entries marked `NOT_TESTED` record the pre-instrumentation
+state. They are superseded by the executed evidence below.
+
+```text
+Dedicated subprocess suite: 20 passed in 16.90s
+100-cycle restart harness: PASS; 29.751s; 102 runtime rows;
+  0 recovery-decision rows; 238 open file descriptors; crash_release=PASS
+Full regression: 1095 passed, 8 skipped in 177.72s
+git diff --check: clean
+```
+
+The 20 subprocess nodes cover the original nine plus legacy Agency before,
+during, and after outcome; compensation after reservation and during executor;
+calendar pre-commit and Agency-calendar after local commit; backup before and
+after publication; alternate verification; and startup reconciliation. Each
+uses a direct test callback, emits a boundary marker, is terminated with
+`SIGKILL`, and is inspected by a fresh process. No provider or external action
+was activated.
+
+| Final requirement | Status | Evidence |
+| --- | --- | --- |
+| Phase 6 plan/approval/reservation/invocation/effect/outcome boundaries | `PASS` | Named subprocess nodes in `tests/integration/test_gate4_process_crash_boundaries.py` |
+| Compensation and legacy Agency boundaries | `PASS` | `test_real_subprocess_compensation_*` and `test_real_subprocess_legacy_agency_*` |
+| Calendar pre-commit and Agency-calendar commit-before-response | `PASS` | Calendar nodes; one stable event ID and `UNKNOWN_EXTERNAL_EFFECT` |
+| Backup publication interruption | `PASS` | Backup before/after publication nodes; no incomplete record becomes selectable |
+| Alternate verification interruption | `PASS` | Fresh-process read-only verification node; live DB unchanged |
+| Startup recovery reconciliation interruption | `PASS` | Fresh-process startup reconciliation node |
+| Windows native and physical power-loss evidence | `EXTERNALLY_DEFERRED` / `NOT_TESTED` | No Windows host or controlled power-loss environment |
+| Owner sign-off | `PENDING` | Separate explicit owner decision required |
+| Gate 5 and production authorization | `NOT_AUTHORIZED` | Explicit exclusions |

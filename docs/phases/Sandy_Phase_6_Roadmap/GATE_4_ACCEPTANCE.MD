@@ -1,7 +1,7 @@
 # Project Sandy — Stage F Gate 4 Integrated Acceptance Report
 
 **Scope:** Restart and Agency recovery, Milestones 1–5  
-**Technical result:** `PASS` for repository-achievable requirements  
+**Technical result:** `PASS` for repository-achievable local requirements
 **Owner sign-off:** `PENDING`  
 **Production authorization:** `NOT_AUTHORIZED`  
 **Gate 5:** `NOT_STARTED` / `NOT_AUTHORIZED`
@@ -77,13 +77,17 @@ Evidence:
 ```bash
 PYTHONPATH=src:. ./.venv/bin/pytest -q \
   tests/integration/test_gate4_restart_agency_recovery.py
-# 3 passed
+# 9 passed
 ```
 
 The eight-process contention test uses real subprocesses and verifies that a
 single held data-root lock prevents all competing owners from starting.
 
 ### Milestone 2 — Interrupted local writes and calendar recovery: PASS
+
+Fresh-process tests cover calendar pre-commit interruption and Agency-calendar
+commit-before-response interruption. The approved local event identity remains
+stable and no duplicate event is created.
 
 The existing SQLite transaction, WAL, local-calendar version, mutation guard,
 and Gate 3 publication/alternate-verification guarantees remain in use. The
@@ -96,6 +100,10 @@ Commit-before-response duplicate protection remains represented by the local
 calendar identity/version tests; no external calendar is activated.
 
 ### Milestone 3 — Agency interruption and unknown-effect recovery: PASS
+
+Fresh-process tests cover Phase 6, compensation, legacy Agency, invocation,
+executor, effect, and terminal-outcome boundaries. Unknown effects remain
+unknown and are not replayed.
 
 `recover_after_restart()` distinguishes:
 
@@ -120,18 +128,21 @@ outside this repository run and is still deferred under Phase 4.
 
 ### Milestone 5 — Stress, regression, and closure evidence: PASS (repository scope)
 
+The 100-cycle harness, complete local subprocess matrix, and full regression
+pass. Platform and power-loss limitations remain explicitly outside this run.
+
 The bounded restart harness completed:
 
 ```bash
-PYTHONPATH=src:. ./.venv/bin/python scripts/gate4_restart_acceptance.py --cycles 100
-# {"status":"PASS","cycles":100,...}
+PYTHONPATH=src:. ./.venv/bin/python scripts/gate4_restart_acceptance.py --cycles 100 --crash-check
+# {"status":"PASS","cycles":100,"elapsed_seconds":29.751,...}
 ```
 
 The complete repository regression completed:
 
 ```bash
 PYTHONPATH=src:. ./.venv/bin/pytest -q -rs
-# 1072 passed, 8 skipped in 129.22s
+# 1095 passed, 8 skipped in 177.72s
 ```
 
 The eight skips are explicitly deferred live-provider or optional live-model
@@ -165,6 +176,12 @@ tests. They are not treated as PASS.
 | Possible external effect | PASS | `UNKNOWN_EXTERNAL_EFFECT`; no blind retry/replay. |
 | Trusted terminal outcome preservation | PASS | Existing Phase 6 outcome/reconciliation tests. |
 | Calendar duplicate prevention | PASS | Local calendar transaction/version acceptance tests. |
+| Calendar commit-before-response subprocess proof | PASS | `test_real_subprocess_calendar_commit_then_response_crash`; exact event identity and one-row retry verified. |
+| Agency post-invocation-marker subprocess proof | PASS | `test_real_subprocess_agency_after_invocation_marker_crash`; UNKNOWN_EXTERNAL_EFFECT and zero executor entries. |
+| Agency in-executor subprocess proof | PASS | `test_real_subprocess_agency_during_fake_executor_crash`; UNKNOWN_EXTERNAL_EFFECT and one fake-executor entry. |
+| Agency simulated-effect subprocess proof | PASS | `test_real_subprocess_agency_after_simulated_effect_before_outcome_crash`; effect observed, outcome absent, UNKNOWN preserved. |
+| Agency terminal-outcome subprocess proof | PASS | `test_real_subprocess_agency_after_terminal_outcome_before_response_crash`; terminal outcome preserved without replay. |
+| Agency plan/approval subprocess proofs | PASS | `test_real_subprocess_agency_after_plan_commit_crash` and `test_real_subprocess_agency_after_approval_before_reservation_crash`. |
 | Provider degraded behavior | PASS | Deterministic provider lifecycle tests; live sensors deferred. |
 | 100-cycle resource/restart check | PASS | `scripts/gate4_restart_acceptance.py`. |
 | Gate 3 non-regression | PASS | Full regression and persistence suite. |
@@ -203,27 +220,28 @@ PYTHONPATH=src:. ./.venv/bin/python \
   scripts/gate4_restart_acceptance.py --cycles 100 --crash-check
 ```
 
-Recorded result: `PASS`; 100 cycles, 27.05 seconds, 102 runtime rows, zero
+Recorded result: `PASS`; 100 cycles, 29.751 seconds, 102 runtime rows, zero
 recovery-decision rows, crash lock release `PASS`, no external actions, and no
 providers activated.
 
 The full repository result after the calendar correction is:
 
 ```text
-1075 passed, 8 skipped in 130.75s
+1095 passed, 8 skipped in 177.72s
 ```
 
 The exact subprocess crash-boundary matrix is recorded in
 `GATE_4_EVIDENCE.MD`. It distinguishes actual `SIGKILL` evidence from
 deterministic fault-injection evidence and leaves exact mid-operation kill
-boundaries as `NOT_TESTED` where no fresh-process termination was executed.
+boundaries as distinct from the earlier pre-instrumentation record. The
+current executed matrix contains 20 passing fresh-process subprocess tests.
 
 Updated technical status:
 
 ```text
-Gate 4 technical recommendation: READY_FOR_OWNER_REVIEW_WITH_LIMITATIONS
-Gate 4 technical evidence: PASS within implemented bounded paths; explicit
-NOT_TESTED items remain for exact mid-operation process crashes
+Gate 4 technical recommendation: PASS — repository-achievable local crash boundaries verified
+Gate 4 technical evidence: PASS for implemented bounded paths only; exact
+mandatory local fresh-process interruption tests are PASS within repository scope
 Gate 4 owner sign-off: PENDING
 Gate 5: NOT_STARTED / NOT_AUTHORIZED
 Production deployment: NOT_AUTHORIZED

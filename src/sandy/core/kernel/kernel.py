@@ -323,6 +323,8 @@ class SandyKernel:
 def create_kernel(
     config: SandyConfig | None = None,
     model: ModelInterface | None = None,
+    *,
+    test_boundary_hook=None,
 ) -> SandyKernel:
     """Build a fully wired Sandy kernel with persistence foundation first."""
     if config is None:
@@ -333,7 +335,7 @@ def create_kernel(
     state.initialize()
 
     # Persistence before domain layers.
-    persistence = PersistenceService(state, config)
+    persistence = PersistenceService(state, config, test_boundary_hook=test_boundary_hook)
     persistence.initialize()
 
     identity = load_or_create_identity(state)

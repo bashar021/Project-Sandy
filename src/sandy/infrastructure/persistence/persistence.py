@@ -311,12 +311,18 @@ class PersistenceService:
         security_service: Any | None = None,
         backup_limits: BackupLimits | None = None,
         fault_injector: BackupFaultInjector | None = None,
+        test_boundary_hook: Callable[[str, str], None] | None = None,
     ) -> None:
         self.state = state
         self.config = config or SandyConfig(data_dir=state.database_path.parent)
         self.security_service = security_service
         self.backup_limits = backup_limits or BackupLimits()
         self.fault_injector = fault_injector
+        self._test_boundary_hook = None
+        if test_boundary_hook is not None:
+            if os.environ.get("SANDY_GATE4_TEST_HOOKS") != "1":
+                raise PersistenceError("Gate 4 test hooks are disabled")
+            self._test_boundary_hook = test_boundary_hook
         self.current_runtime: RuntimeInstance | None = None
         self.last_recovery: RecoveryStatus | None = None
         self.last_integrity: IntegrityReport | None = None
@@ -328,6 +334,10 @@ class PersistenceService:
     def _fault(self, point: str) -> None:
         if self.fault_injector is not None:
             self.fault_injector.callback(point)
+
+    def _test_boundary(self, name: str, identifier: str = "persistence") -> None:
+        if self._test_boundary_hook is not None:
+            self._test_boundary_hook(name, identifier)
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -354,6 +364,7 @@ class PersistenceService:
 
         self._acquire_runtime_lock()
         self.runtime_readiness = "RECOVERING"
+        self._test_boundary("after_recovering_state", "runtime")
 
         integrity = self.check_integrity(require_domain_tables=False)
         self.last_integrity = integrity
@@ -385,6 +396,7 @@ class PersistenceService:
             previous_status = "interrupted"
             recovery_status = "interrupted"
             warnings.append("Previous runtime terminated without clean shutdown")
+            self._test_boundary("during_recovery_reconciliation", previous.runtime_id)
 
         if integrity.status == "failed":
             recovery_status = "failed"
@@ -534,6 +546,8 @@ class PersistenceService:
         if status not in {"RECOVERING", "READY", "DEGRADED", "BLOCKED", "STOPPED"}:
             raise PersistenceError("invalid runtime readiness")
         self.runtime_readiness = status
+        if status == "READY":
+            self._test_boundary("before_ready_publication", "runtime")
 
     # ------------------------------------------------------------------
     # Schema / migrations
@@ -1132,6 +1146,7 @@ class PersistenceService:
     def reconcile_backup_publication(self) -> list[dict[str, str]]:
         """Reconcile only known local staging/publication markers at startup."""
         outcomes: list[dict[str, str]] = []
+        self._test_boundary("during_backup_reconciliation", "publication")
         roots = (self.config.data_dir / "backups", self.config.data_dir / "exports")
         for root in roots:
             if not root.is_dir() or root.is_symlink():
@@ -1610,6 +1625,7 @@ class PersistenceService:
         this verifier performs no authorization writes, runtime registration,
         provider initialization, Agency dispatch, or durable event recording.
         """
+        self._test_boundary("during_alternate_verification", str(database_path))
         target = Path(database_path).expanduser()
         try:
             self._reject_symlink_components(target)

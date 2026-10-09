@@ -10,6 +10,7 @@ adapters can implement ``CalendarPort`` without changing this layer.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -212,9 +213,16 @@ class LocalCalendarProvider:
     def __init__(self, state: SandyState) -> None:
         self.state = state
         self._runtime_fence: Callable[[Any], None] | None = None
+        self._test_boundary_hook: Callable[[str, str], None] | None = None
 
     def set_runtime_fence(self, fence: Callable[[Any], None] | None) -> None:
         self._runtime_fence = fence
+
+    def set_test_boundary_hook(self, hook: Callable[[str, str], None] | None) -> None:
+        """Install a directly injected Gate 4 test hook; inert in production."""
+        if hook is not None and os.environ.get("SANDY_GATE4_TEST_HOOKS") != "1":
+            raise CalendarError("Gate 4 test hooks are disabled")
+        self._test_boundary_hook = hook
 
     def ensure_calendar(self, account: CalendarAccount, timezone_name: str = "UTC") -> None:
         now = datetime.now(timezone.utc).isoformat()
@@ -275,17 +283,24 @@ class LocalCalendarProvider:
                 existing = _existing(connection)
                 if existing is not None:
                     if _same_create_identity(existing, stored):
-                        return existing
-                    raise CalendarError(
-                        "calendar mutation identity already committed with different parameters"
-                    )
-                connection.execute("""INSERT INTO sandy_calendar_events
-                    (event_id, calendar_id, title, description, starts_at, ends_at, timezone_name,
-                     all_day, location, status, participants_json, recurrence_rule,
-                     reminder_rules_json, source, provenance_json, version, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    _event_values(stored) + (now, now))
-                return stored
+                        result = existing
+                    else:
+                        raise CalendarError(
+                            "calendar mutation identity already committed with different parameters"
+                        )
+                else:
+                    connection.execute("""INSERT INTO sandy_calendar_events
+                        (event_id, calendar_id, title, description, starts_at, ends_at, timezone_name,
+                         all_day, location, status, participants_json, recurrence_rule,
+                         reminder_rules_json, source, provenance_json, version, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        _event_values(stored) + (now, now))
+                    if self._test_boundary_hook is not None:
+                        self._test_boundary_hook("before_create_commit", stored.event_id)
+                    result = stored
+            if self._test_boundary_hook is not None:
+                self._test_boundary_hook("after_create_commit", result.event_id)
+            return result
         except sqlite3.IntegrityError as exc:
             # A concurrent request may have committed the same identity after
             # our read. Re-read after rollback and apply the same exact-payload
@@ -293,6 +308,8 @@ class LocalCalendarProvider:
             with self.state._connect() as connection:
                 existing = _existing(connection)
             if existing is not None and _same_create_identity(existing, stored):
+                if self._test_boundary_hook is not None:
+                    self._test_boundary_hook("after_create_commit", stored.event_id)
                 return existing
             raise CalendarError("calendar event identity could not be committed safely") from exc
 

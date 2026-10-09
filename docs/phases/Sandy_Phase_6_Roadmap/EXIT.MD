@@ -128,8 +128,8 @@ Technical result:
 
 ```text
 Milestone 1: PASS
-Milestone 2: PASS
-Milestone 3: PASS
+Milestone 2: PASS — repository scope; local crash matrix executed
+Milestone 3: PASS — repository scope; local crash matrix executed
 Milestone 4: PASS
 Gate 3 technical recommendation: READY_FOR_OWNER_SIGN_OFF
 Gate 3 owner sign-off: APPROVED
@@ -172,11 +172,11 @@ Current technical status:
 
 ```text
 Milestone 1: PASS
-Milestone 2: PASS
-Milestone 3: PASS
+Milestone 2: PASS — repository scope; local crash matrix executed
+Milestone 3: PASS — repository scope; local crash matrix executed
 Milestone 4: PASS — repository scope; live providers deferred
-Milestone 5: PASS — repository scope
-Gate 4 technical recommendation: READY_FOR_OWNER_REVIEW_WITH_LIMITATIONS
+Milestone 5: PASS — repository scope; local crash matrix executed
+Gate 4 technical recommendation: PASS — repository-achievable local crash boundaries verified
 Gate 4 owner sign-off: PENDING
 Gate 5: NOT_STARTED / NOT_AUTHORIZED
 Production deployment: NOT_AUTHORIZED
@@ -186,12 +186,14 @@ Live database replacement: NOT_AUTHORIZED
 Evidence commands and current results:
 
 ```text
-Gate 4 focused suite: 16 passed
-100-cycle restart/crash-release harness: PASS
-Full repository regression: 1075 passed, 8 skipped
+Gate 4 focused subprocess suite: 20 passed in 16.90s
+100-cycle restart/crash-release harness: PASS (29.751 seconds; 102 runtime rows; 238 open FDs)
+Full repository regression: 1095 passed, 8 skipped in 177.72s
 ```
 
 The eight skipped tests remain the previously documented live provider/model
 tests. Physical power-loss behavior remains `NOT_TESTED`; Windows-native
 filesystem/provider validation remains `EXTERNALLY_DEFERRED`; deferred Phase 4
-native acceptance is unchanged. These limitations are not owner sign-off.
+native acceptance is unchanged. The exact mandatory local process-kill
+boundaries listed in `GATE_4_EVIDENCE.MD` are PASS within repository scope.
+These limitations do not constitute owner sign-off or production authorization.

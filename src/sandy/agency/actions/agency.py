@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Protocol
@@ -1499,6 +1500,7 @@ class AgencyService:
         # Standalone Agency fixtures remain READY-compatible for existing tests.
         self.runtime_readiness = "READY"
         self._execution_lock = threading.RLock()
+        self._test_boundary_hook = None
         self._wrap_capability_registration()
         # Additive Phase 6 planning boundary.  It delegates capability and
         # executor authority back to this service and does not execute actions.
@@ -1510,6 +1512,17 @@ class AgencyService:
         if status not in {"RECOVERING", "READY", "DEGRADED", "BLOCKED", "STOPPED"}:
             raise AgencyError("invalid runtime readiness")
         self.runtime_readiness = status
+
+    def set_test_boundary_hook(self, hook: Any | None) -> None:
+        """Install an explicit, test-only hook for legacy Agency boundaries.
+
+        The hook is never discovered from user/model input.  The environment
+        flag is only an enablement guard for isolated crash tests; callers must
+        still inject the callback directly on this service instance.
+        """
+        if hook is not None and os.environ.get("SANDY_GATE4_TEST_HOOKS") != "1":
+            raise AgencyError("Gate 4 test hooks are disabled")
+        self._test_boundary_hook = hook
 
     def _require_runtime_mutation_ready(self) -> None:
         if self.runtime_readiness != "READY":
@@ -2300,6 +2313,8 @@ class AgencyService:
         if action.capability_id not in self._executors:
             raise AgencyError("No executor registered for capability")
         executor = self._executors[action.capability_id]
+        if self._test_boundary_hook is not None:
+            self._test_boundary_hook("before_legacy_executor", action_id)
         started = _now()
         try:
             raw_result = executor.execute(action)
@@ -2319,6 +2334,8 @@ class AgencyService:
                 would_execute=True,
             )
             self.store.update_action_status(action_id, "succeeded")
+            if self._test_boundary_hook is not None:
+                self._test_boundary_hook("after_legacy_outcome_commit", action_id)
             self.store.add_event(
                 action_id,
                 "execution_succeeded",

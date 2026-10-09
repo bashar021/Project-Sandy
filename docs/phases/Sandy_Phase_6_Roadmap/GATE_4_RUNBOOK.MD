@@ -26,6 +26,19 @@ Expected result: all selected tests pass. The suite must demonstrate readiness
 barrier denial, lock contention, recovery idempotency, WAL/backup continuity,
 no-replay recovery, and Gate 3 alternate verification.
 
+## Real subprocess crash matrix
+
+```bash
+PYTHONPATH=src:. ./.venv/bin/pytest -vv \
+  tests/integration/test_gate4_process_crash_boundaries.py
+```
+
+Recorded result: `20 passed in 16.90s`. Each test starts a child with an
+isolated data root, waits for a transactional boundary marker, sends `SIGKILL`,
+and uses a fresh process to inspect durable state. The callbacks are directly
+injected by the test worker and cannot be selected by model, user, provider, or
+CLI input.
+
 ## Restart stress
 
 ```bash
@@ -41,7 +54,7 @@ not retrying silently.
 The recorded result was:
 
 ```text
-cycles=100; elapsed_seconds=27.05; runtime_rows=102;
+cycles=100; elapsed_seconds=29.751; runtime_rows=102;
 recovery_decision_rows=0; crash_release=PASS;
 external_actions=false; providers_activated=false
 ```
@@ -79,8 +92,8 @@ that are not listed as real subprocess tests remain `NOT_TESTED`.
 | Decision | Result | Owner | Date | Evidence |
 | --- | --- | --- | --- | --- |
 | Milestone 1 technical acceptance | PASS | | | `GATE_4_ACCEPTANCE.MD` |
-| Milestone 2 technical acceptance | PASS | | | `GATE_4_ACCEPTANCE.MD` |
-| Milestone 3 technical acceptance | PASS | | | `GATE_4_ACCEPTANCE.MD` |
+| Milestone 2 technical acceptance | PASS (repository scope) | | | `GATE_4_ACCEPTANCE.MD` |
+| Milestone 3 technical acceptance | PASS (repository scope) | | | `GATE_4_ACCEPTANCE.MD` |
 | Milestone 4 technical acceptance | PASS (repository scope) | | | `GATE_4_ACCEPTANCE.MD` |
 | Milestone 5 technical acceptance | PASS (repository scope) | | | `GATE_4_ACCEPTANCE.MD` |
 | Gate 4 owner sign-off | PENDING | | | Separate owner decision required |

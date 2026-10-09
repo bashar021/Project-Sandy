@@ -682,10 +682,26 @@ class Phase6PlanStore:
     def __init__(self, state: SandyState) -> None:
         self.state = state
         self._runtime_fence: Callable[[Any], None] | None = None
+        self._test_after_reservation_hook: Callable[[str, str], None] | None = None
+        self._test_boundary_hook: Callable[[str, str], None] | None = None
 
     def set_runtime_fence(self, fence: Callable[[Any], None] | None) -> None:
         """Install an atomic transaction-boundary runtime-generation fence."""
         self._runtime_fence = fence
+
+    def set_test_after_reservation_hook(
+        self, hook: Callable[[str, str], None] | None
+    ) -> None:
+        """Install a gated test-only hook after reservation commit."""
+        if hook is not None and os.environ.get("SANDY_GATE4_TEST_HOOKS") != "1":
+            raise Phase6Error("Gate 4 test hooks are disabled")
+        self._test_after_reservation_hook = hook
+
+    def set_test_boundary_hook(self, hook: Callable[[str, str], None] | None) -> None:
+        """Install a gated test-only hook for a named committed boundary."""
+        if hook is not None and os.environ.get("SANDY_GATE4_TEST_HOOKS") != "1":
+            raise Phase6Error("Gate 4 test hooks are disabled")
+        self._test_boundary_hook = hook
 
     def initialize(self) -> None:
         self.state.execute(
@@ -951,6 +967,8 @@ class Phase6PlanStore:
                 _now(),
             ),
         )
+        if self._test_boundary_hook is not None:
+            self._test_boundary_hook("after_plan_commit", plan.plan_id)
 
     def get_plan_by_hash(self, plan_hash: str) -> ActionPlan | None:
         row = self.state.fetch_one(
@@ -997,6 +1015,8 @@ class Phase6PlanStore:
                 approval.issued_at,
             ),
         )
+        if self._test_boundary_hook is not None:
+            self._test_boundary_hook("after_approval_commit", approval.plan_id)
 
     def list_approvals(self, plan_id: str) -> list[Phase6Approval]:
         rows = self.state.fetch_all(
@@ -1120,7 +1140,10 @@ class Phase6PlanStore:
                     now,
                 ),
             )
-            return dispatch_id, attempt_id, 1, "dispatch_reserved"
+            result = (dispatch_id, attempt_id, 1, "dispatch_reserved")
+        if self._test_after_reservation_hook is not None:
+            self._test_after_reservation_hook(dispatch_id, attempt_id)
+        return result
 
     def get_attempt(self, attempt_id: str) -> ExecutionAttempt | None:
         row = self.state.fetch_one(
@@ -1235,7 +1258,10 @@ class Phase6PlanStore:
                     current_payload.get("dispatch_id"),
                 ),
             )
-            return ExecutionAttempt(**current_payload)
+            result = ExecutionAttempt(**current_payload)
+        if self._test_boundary_hook is not None:
+            self._test_boundary_hook(f"after_attempt_{new_state}_commit", attempt_id)
+        return result
 
     def recover_after_restart(self) -> list[ExecutionAttempt]:
         """Make interrupted dispatches explicit once, transactionally."""
@@ -1349,6 +1375,8 @@ class Phase6PlanStore:
                     outcome.derived_at,
                 ),
             )
+        if self._test_boundary_hook is not None:
+            self._test_boundary_hook("after_outcome_commit", outcome.plan_id)
 
     def list_outcomes(self, plan_id: str) -> list[OutcomeRevision]:
         rows = self.state.fetch_all(

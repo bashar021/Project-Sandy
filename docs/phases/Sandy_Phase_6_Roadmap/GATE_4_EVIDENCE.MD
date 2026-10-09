@@ -3,8 +3,8 @@
 **Gate:** Restart and Agency Recovery  
 **Scope:** Integrated Milestones 1–5  
 **Technical status:** `PASS — repository-achievable local crash boundaries verified`
-**Owner sign-off:** `PENDING`  
-**Gate 5:** `NOT_STARTED / NOT_AUTHORIZED`  
+**Owner sign-off:** `APPROVED — 2026-10-09`
+**Gate 5:** `PLANNING ONLY / NOT_AUTHORIZED`
 **Production deployment:** `NOT_AUTHORIZED`
 
 This document records repository implementation and test evidence. Passing
@@ -281,8 +281,9 @@ Agency, background, memory, security, and application mutation paths.
 ```text
 Gate 4 technical recommendation: PASS — repository-achievable local crash boundaries verified
 Gate 4 technical evidence: PASS within the isolated local/fake-executor scope
-Gate 4 owner sign-off: PENDING
-Gate 5: NOT_STARTED / NOT_AUTHORIZED
+Gate 4 owner sign-off: APPROVED — 2026-10-09
+Gate 4 official closure: PASS — repository-achievable local scope
+Gate 5: PLANNING ONLY / NOT_AUTHORIZED
 Production deployment: NOT_AUTHORIZED
 Live database replacement: NOT_AUTHORIZED
 ```
@@ -295,12 +296,12 @@ Windows validation, physical power-loss testing, or production readiness.
 
 | Decision | Owner | Date | Result | Notes |
 | --- | --- | --- | --- | --- |
-| Milestone 1 technical evidence reviewed | | | PENDING | |
-| Milestone 2 technical evidence reviewed | | | PENDING | |
-| Milestone 3 technical evidence reviewed | | | PENDING | |
-| Milestone 4 technical evidence reviewed | | | PENDING | Repository scope only |
-| Milestone 5 technical evidence reviewed | | | PENDING | Repository scope only |
-| Gate 4 owner sign-off | | | PENDING | Separate explicit approval required |
+| Milestone 1 technical evidence reviewed | Project owner | 2026-10-09 | APPROVED | Repository scope |
+| Milestone 2 technical evidence reviewed | Project owner | 2026-10-09 | APPROVED | Repository scope |
+| Milestone 3 technical evidence reviewed | Project owner | 2026-10-09 | APPROVED | Repository scope |
+| Milestone 4 technical evidence reviewed | Project owner | 2026-10-09 | APPROVED | Repository scope only |
+| Milestone 5 technical evidence reviewed | Project owner | 2026-10-09 | APPROVED | Repository scope only |
+| Gate 4 owner sign-off | Project owner | 2026-10-09 | APPROVED | Official Gate 4 closure |
 | Gate 5 authorization | | | NOT_AUTHORIZED | |
 | Production deployment authorization | | | NOT_AUTHORIZED | |
 
@@ -334,5 +335,5 @@ was activated.
 | Alternate verification interruption | `PASS` | Fresh-process read-only verification node; live DB unchanged |
 | Startup recovery reconciliation interruption | `PASS` | Fresh-process startup reconciliation node |
 | Windows native and physical power-loss evidence | `EXTERNALLY_DEFERRED` / `NOT_TESTED` | No Windows host or controlled power-loss environment |
-| Owner sign-off | `PENDING` | Separate explicit owner decision required |
+| Owner sign-off | `APPROVED` | Project owner, 2026-10-09 |
 | Gate 5 and production authorization | `NOT_AUTHORIZED` | Explicit exclusions |

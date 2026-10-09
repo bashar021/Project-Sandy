@@ -2,9 +2,9 @@
 
 **Scope:** Restart and Agency recovery, Milestones 1–5  
 **Technical result:** `PASS` for repository-achievable local requirements
-**Owner sign-off:** `PENDING`  
+**Owner sign-off:** `APPROVED — 2026-10-09`
 **Production authorization:** `NOT_AUTHORIZED`  
-**Gate 5:** `NOT_STARTED` / `NOT_AUTHORIZED`
+**Gate 5:** `PLANNING ONLY` / `NOT_AUTHORIZED`
 
 This report records implementation evidence only. It does not convert owner
 approval into a test result and does not claim live-provider or Windows-native
@@ -201,9 +201,9 @@ isolated tests. The 100-cycle harness is an in-process lifecycle stress test
 with real subprocess lock contention, not a claim of arbitrary crash or power-
 loss behavior.
 
-No owner approval, Gate 5 authorization, production deployment, live database
-replacement, external provider activation, or deferred Phase 4 acceptance is
-implied by this technical report.
+Gate 4 owner approval is recorded separately below. This approval does not
+authorize Gate 5, production deployment, live database replacement, external
+provider activation, or deferred Phase 4 acceptance.
 
 ## 7. Integrated final audit addendum
 
@@ -242,8 +242,9 @@ Updated technical status:
 Gate 4 technical recommendation: PASS — repository-achievable local crash boundaries verified
 Gate 4 technical evidence: PASS for implemented bounded paths only; exact
 mandatory local fresh-process interruption tests are PASS within repository scope
-Gate 4 owner sign-off: PENDING
-Gate 5: NOT_STARTED / NOT_AUTHORIZED
+Gate 4 owner sign-off: APPROVED — 2026-10-09
+Gate 4 official closure: PASS — repository-achievable local scope
+Gate 5: PLANNING ONLY / NOT_AUTHORIZED
 Production deployment: NOT_AUTHORIZED
 ```
 

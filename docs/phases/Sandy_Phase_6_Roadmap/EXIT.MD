@@ -3,8 +3,8 @@
 **Status:** Stage F Gate 3 officially closed by owner approval on 2026-10-09;
 this is not production authorization.
 
-Gate 4: `IMPLEMENTED — OWNER SIGN-OFF PENDING`. Production deployment and live
-database replacement: `NOT_AUTHORIZED`.
+Gate 4: `OFFICIALLY CLOSED — OWNER APPROVED 2026-10-09`. Production deployment
+and live database replacement: `NOT_AUTHORIZED`.
 
 See `STAGE_C_ACCEPTANCE_REPORT.MD` for the implementation inventory, provider
 matrix, recovery evidence, manual trail, and current environment blocker.
@@ -160,7 +160,7 @@ These fields are intentionally separate from technical test results:
 | Gate 4 implementation authorized | | | NOT_AUTHORIZED | |
 | Production deployment authorized | | | NOT_AUTHORIZED | |
 
-## 8. Gate 4 technical evidence — owner sign-off pending
+## 8. Gate 4 technical evidence — owner sign-off approved
 
 Gate 4 integrated implementation and repository validation are recorded in:
 
@@ -177,8 +177,9 @@ Milestone 3: PASS — repository scope; local crash matrix executed
 Milestone 4: PASS — repository scope; live providers deferred
 Milestone 5: PASS — repository scope; local crash matrix executed
 Gate 4 technical recommendation: PASS — repository-achievable local crash boundaries verified
-Gate 4 owner sign-off: PENDING
-Gate 5: NOT_STARTED / NOT_AUTHORIZED
+Gate 4 owner sign-off: APPROVED — 2026-10-09
+Gate 4 official closure: PASS — repository-achievable local scope
+Gate 5: PLANNING ONLY / NOT_AUTHORIZED
 Production deployment: NOT_AUTHORIZED
 Live database replacement: NOT_AUTHORIZED
 ```

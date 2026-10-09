@@ -1,15 +1,17 @@
 # Project Sandy — Stage F Gate 4
 # Restart and Agency Recovery Plan
 
-**Status:** IMPLEMENTED — TECHNICAL EVIDENCE RECORDED; OWNER SIGN-OFF PENDING.
+**Status:** OFFICIALLY CLOSED — TECHNICAL PASS; OWNER APPROVED 2026-10-09.
 
 The integrated implementation covers Milestones 1–5. This plan remains the
 normative design record; implementation evidence is recorded in
 `GATE_4_ACCEPTANCE.MD`. Technical PASS is not owner sign-off, production
-authorization, live-provider validation, or authorization for Gate 5.
+authorization, live-provider validation, or production authorization. Gate 5
+is now planning-only and remains separately unauthorized.
 
 **Prerequisite:** Gate 3 is officially closed within its documented local
-`VERIFY_TO_ALTERNATE` recovery scope. Gate 4 requires separate owner approval.
+`VERIFY_TO_ALTERNATE` recovery scope. Gate 4 owner approval is recorded on
+2026-10-09; Gate 5 and production remain separate decisions.
 
 ## 1. Objective
 
@@ -277,7 +279,7 @@ calendar, microphone, screen, location, or physical-device recovery.
 | Privacy/redaction | Hostile-input scan | PASS/FAIL/NOT_TESTED |
 | Gate 3 integration | Backup/alternate evidence | PASS/FAIL/BLOCKED |
 | Full regression | Test output and skip reconciliation | PASS/FAIL |
-| Owner sign-off | Named approval/date | PENDING/APPROVED |
+| Owner sign-off | Project owner / 2026-10-09 | APPROVED |
 
 Overall technical status must be one of:
 

@@ -96,5 +96,5 @@ that are not listed as real subprocess tests remain `NOT_TESTED`.
 | Milestone 3 technical acceptance | PASS (repository scope) | | | `GATE_4_ACCEPTANCE.MD` |
 | Milestone 4 technical acceptance | PASS (repository scope) | | | `GATE_4_ACCEPTANCE.MD` |
 | Milestone 5 technical acceptance | PASS (repository scope) | | | `GATE_4_ACCEPTANCE.MD` |
-| Gate 4 owner sign-off | PENDING | | | Separate owner decision required |
+| Gate 4 owner sign-off | APPROVED — 2026-10-09 | Project owner | | Official closure recorded |
 | Production authorization | NOT_AUTHORIZED | | | Explicit exclusion |

@@ -2,260 +2,39 @@
 # Final Operational Acceptance Plan
 
 **Status:** `PLANNING ONLY — NOT_STARTED`
+**Gate 3:** `OFFICIALLY CLOSED — OWNER APPROVED 2026-10-09`
 **Gate 4:** `OFFICIALLY CLOSED — OWNER APPROVED 2026-10-09`
-**Gate 5 owner approval:** `PENDING`
+**Gate 5 owner decision:** `PENDING`
 **Production authorization:** `NOT_AUTHORIZED`
 
-This document defines the final operational acceptance gate. It does not
-deploy Sandy, activate external providers, replace the live database, or grant
-Agency execution authority. Technical PASS, operational owner approval, and
-production authorization remain separate decisions.
+This plan defines the final operational acceptance work for the implemented
+Sandy release. It is not an implementation authorization. It does not deploy
+Sandy, activate live providers, replace the live database, replay Agency
+actions, or grant production authority.
 
-## 1. Objective
+Technical evidence, owner operational acceptance, and production authorization
+are three separate decisions. Passing tests never records owner approval.
 
-Gate 5 must prove that the implemented Sandy release can be operated safely in
-an isolated deployment-like environment with repeatable startup, health
-diagnostics, backup/restore verification, restart recovery, failure reporting,
-privacy protection, and an explicit handoff decision.
+## 1. Objective and scope
 
-At completion, the evidence must answer:
+Gate 5 must demonstrate that one identified Sandy release can be operated
+safely in an isolated, deployment-like environment using the existing
+authorities:
 
-1. Can a clean environment be validated before startup?
-2. Does Sandy start only when essential Security and persistence state is valid?
-3. Are health and diagnostic results fresh, bounded, sanitized, and actionable?
-4. Can local state be backed up and verified to an alternate target?
-5. Does restart preserve durable state without replaying unknown Agency work?
-6. Are failures classified truthfully as PASS, FAIL, BLOCKED,
-   NOT_TESTED, or EXTERNALLY_DEFERRED?
-7. Has the owner explicitly approved operational readiness?
-8. Has production deployment separately been authorized?
+- `SandyConfig` and `sandy_doctor.py` for configuration and diagnostics;
+- `SandyKernel`, `SandyState`, and `PersistenceService` for lifecycle and data;
+- `SecurityService` as the sole authorization authority;
+- `AgencyService` and Phase 6 services for action lifecycle and recovery;
+- Gate 2 health/observability contracts;
+- Gate 3 local backup and `VERIFY_TO_ALTERNATE` recovery;
+- Gate 4 restart and Agency recovery.
 
-## 2. Preserved architecture
+The gate verifies operational behavior, evidence quality, failure handling,
+privacy, and runbook reproducibility. It does not expand product capability.
 
-| Concern | Existing authority | Gate 5 responsibility |
-| --- | --- | --- |
-| Configuration/startup | `SandyConfig`, `SandyKernel`, `sandy_doctor.py` | Validate without bypassing startup guards |
-| Persistence | `SandyState`, `PersistenceService` | Integrity, backup, alternate verification, restart evidence |
-| Security | `SecurityService` | Remains the sole authorization authority |
-| Agency | `AgencyService`, Phase 6 services | No replay or automatic external action |
-| Health/diagnostics | Gate 2 observability services | Sanitized operational reporting |
-| Calendar | Local Sandy calendar | Durable identity/version checks |
-| Phase 4 providers | Existing provider boundaries | Deferred providers remain deferred |
-| Evidence | Gate 5 runbook and acceptance matrix | No undocumented PASS claims |
+### 1.1 Fixed status vocabulary
 
-No second persistence store, execution authority, scheduler, provider router,
-or production deployment mechanism may be introduced by Gate 5.
-
-## 3. Gate 5 workstreams
-
-### Workstream 1 — Deployment and configuration validation
-
-Validate a clean isolated data root, Python/runtime dependencies, importability,
-configuration, permission policy, model profile, filesystem suitability, and
-schema compatibility.
-
-Required checks:
-
-- Read-only `sandy_doctor.py` execution.
-- Valid writable local data root.
-- Symlink/network/removable-root rejection.
-- Required module import checks.
-- Configuration provenance and secret redaction.
-- Explicit distinction between configured, available, deferred, and failed
-  providers.
-- No initialization side effect from `doctor`.
-
-Evidence: doctor JSON, environment manifest, configuration redaction report,
-and failure-path tests.
-
-### Workstream 2 — Startup, shutdown, and readiness
-
-Verify clean start, clean shutdown, interrupted startup, runtime ownership,
-Security validation, recovery barrier, and readiness publication.
-
-Acceptance:
-
-- Essential Security or persistence failure blocks mutation.
-- `RECOVERING` cannot dispatch or mutate.
-- `READY` is published only after required reconciliation.
-- Concurrent startup has one owner.
-- Shutdown records the correct durable state.
-- Process crash releases ownership and next startup recovers safely.
-
-Evidence: startup diagnostics, shutdown diagnostics, subprocess ownership tests,
-and Gate 4 recovery references.
-
-### Workstream 3 — Health and observability
-
-Verify operational health independently from technical acceptance status.
-
-Acceptance:
-
-- Health probes are passive or bounded local checks.
-- Probe deadlines and cancellation are bounded.
-- Hung probes do not accumulate indefinitely.
-- Monitoring degradation does not weaken Security or persistence failures.
-- Operational events use allowlisted fields and safe reason codes.
-- Raw model output, private memory, transcripts, provider payloads, and secrets
-  are excluded.
-- Correlation IDs are trusted internal identifiers, not authorization tokens.
-- Failure, escalation, recovery, and startup transitions remain observable.
-
-Evidence: health matrix, privacy scan, saturation tests, retention checks, and
-sanitized event samples.
-
-### Workstream 4 — Backup and alternate recovery
-
-Run the local Gate 3 recovery procedure in an isolated root.
-
-Acceptance:
-
-- Backup artifact is checksum and manifest validated.
-- Publication and registration state reconcile safely.
-- Corrupt, incompatible, incomplete, or unregistered artifacts are rejected.
-- `VERIFY_TO_ALTERNATE` is side-effect-free.
-- Required SQLite/domain tables are compared.
-- Last-good verified artifact remains selectable.
-- Live database replacement is not performed.
-- External account, provider, OS permission, and active-session limitations are
-  explicitly reported.
-
-Evidence: backup manifest, validation report, alternate verification report,
-recovery coverage inventory, and Gate 3 closure references.
-
-### Workstream 5 — Restart and Agency recovery
-
-Re-run the Gate 4 evidence package and verify the release has not regressed.
-
-Acceptance:
-
-- 20 local subprocess crash tests pass.
-- 100-cycle restart harness passes with bounded resource measurements.
-- Unknown external effects remain `UNKNOWN`.
-- No automatic retry, replay, or compensation occurs.
-- Calendar event identity remains stable after interruption.
-- Runtime-generation fencing rejects stale writes.
-- Phase 4 deferred providers do not activate during recovery.
-
-Evidence: Gate 4 acceptance, subprocess node results, harness JSON, and full
-regression output.
-
-### Workstream 6 — Failure reporting and privacy
-
-Exercise representative failures without exposing sensitive content.
-
-Required scenarios:
-
-- Missing or invalid configuration.
-- Database integrity failure.
-- Security initialization failure.
-- Lock contention.
-- Backup disk-space failure.
-- Corrupt backup.
-- Provider unavailable/revoked/stale state.
-- Model timeout or unavailable provider.
-- Unknown Agency outcome.
-- Monitoring sink failure.
-
-For each scenario record the status, safe reason code, correlation ID, affected
-capability, recovery action, and whether the failure is actionable by an
-operator. Never claim external success without authoritative evidence.
-
-### Workstream 7 — Operational runbook rehearsal
-
-Execute the complete runbook from a clean local root:
-
-```text
-1. Prepare isolated data root.
-2. Run read-only doctor.
-3. Start Sandy and capture diagnostics.
-4. Run safe memory, calendar, and Agency boundary checks.
-5. Create and validate a local backup.
-6. Verify to an alternate target.
-7. Perform clean shutdown and restart.
-8. Run controlled crash/recovery checks.
-9. Inspect sanitized failure and health evidence.
-10. Reconcile the acceptance matrix.
-11. Obtain owner operational sign-off.
-12. Treat production authorization as a separate decision.
-```
-
-### Workstream 8 — Final acceptance and handoff
-
-Produce the final evidence package, list every deferred dependency, confirm
-that Gate 1–4 evidence remains intact, and obtain two separate decisions:
-
-1. Operational acceptance of the tested release.
-2. Production deployment authorization.
-
-Neither decision is inferred from test success.
-
-## 4. Implementation sequence
-
-Gate 5 will use four approval checkpoints:
-
-| Checkpoint | Scope | Exit condition |
-| --- | --- | --- |
-| A | Environment and startup rehearsal | Deployment, configuration, and readiness evidence complete |
-| B | Health, diagnostics, and failure reporting | Health/privacy/resource evidence complete |
-| C | Backup, restart, and recovery rehearsal | Gate 3/4 non-regression and runbook evidence complete |
-| D | Final operational acceptance | Matrix reviewed; owner sign-off recorded separately |
-
-No checkpoint authorizes production by itself.
-
-## 5. Acceptance matrix
-
-| Requirement | Status | Evidence | Owner sign-off |
-| --- | --- | --- | --- |
-| Deployment/configuration validation | `NOT_TESTED` | Doctor and environment report | `PENDING` |
-| Startup/shutdown readiness | `NOT_TESTED` | Startup and shutdown report | `PENDING` |
-| Health and observability | `NOT_TESTED` | Health/privacy/resource report | `PENDING` |
-| Backup creation and validation | `NOT_TESTED` | Gate 3 rehearsal report | `PENDING` |
-| Alternate verification | `NOT_TESTED` | Side-effect-free comparison report | `PENDING` |
-| Restart recovery | `NOT_TESTED` | Gate 4 rerun and harness | `PENDING` |
-| Agency unknown-outcome handling | `NOT_TESTED` | No-replay evidence | `PENDING` |
-| Failure reporting | `NOT_TESTED` | Sanitized failure matrix | `PENDING` |
-| Privacy/redaction audit | `NOT_TESTED` | Scan output | `PENDING` |
-| Deferred Phase 4 native providers | `EXTERNALLY_DEFERRED` | Existing Phase 4 records | `PENDING` |
-| Windows-native validation | `EXTERNALLY_DEFERRED` | No Windows evidence yet | `PENDING` |
-| Physical power-loss behavior | `NOT_TESTED` | Hardware test not available | `PENDING` |
-| Operational owner acceptance | `NOT_TESTED` | Named approval/date required | `PENDING` |
-| Production authorization | `NOT_AUTHORIZED` | Separate explicit decision | `PENDING` |
-
-## 6. Required deliverables
-
-- `GATE_5_RUNBOOK.MD`
-- `GATE_5_ACCEPTANCE.MD`
-- Deployment/configuration evidence.
-- Startup/shutdown evidence.
-- Health and observability evidence.
-- Backup/alternate verification evidence.
-- Restart/Agency recovery evidence.
-- Failure-reporting and privacy audit.
-- Deferred dependency register.
-- Final operational acceptance matrix.
-- Updated `EXIT.MD` with separate owner and production decisions.
-
-## 7. Explicit exclusions
-
-Gate 5 does not automatically authorize:
-
-- Production deployment.
-- Live database replacement.
-- External email, calendar, payment, or messaging actions.
-- Live Phase 4 native sensors.
-- Windows-native acceptance without Windows-host evidence.
-- Physical power-loss claims.
-- Agency replay or automatic compensation.
-
-## 8. Definition of done
-
-Gate 5 is technically ready only when every repository-achievable requirement
-has a named executed test or evidence artifact, every external dependency is
-classified honestly, the complete runbook is reproducible, and no owner or
-production decision is inferred.
-
-Final classifications are limited to:
+Every technical requirement and executed scenario uses exactly one of:
 
 ```text
 PASS
@@ -264,3 +43,360 @@ BLOCKED
 NOT_TESTED
 EXTERNALLY_DEFERRED
 ```
+
+`EXTERNALLY_DEFERRED` is a limitation classification, not a health state.
+Owner decisions are recorded separately as `PENDING`, `APPROVED`, or
+`REJECTED`. Production authorization is separately `AUTHORIZED` or
+`NOT_AUTHORIZED`.
+
+### 1.2 Explicit exclusions
+
+The following remain outside Gate 5 technical acceptance:
+
+- production deployment or rollout;
+- live database replacement or destructive restore;
+- live email, payment, messaging, or other external actions;
+- Agency replay, blind retry, or automatic compensation;
+- activation of Phase 4 native screen, microphone, location, vision, audio, or
+  physical providers;
+- Windows-native acceptance without a Windows host and evidence;
+- physical power-loss behavior;
+- external account state, OAuth state, OS permissions, and provider sessions;
+- claims beyond Gate 3's local `VERIFY_TO_ALTERNATE` scope.
+
+## 2. Single operational acceptance runner
+
+Gate 5 uses one bounded coordinator, provisionally named
+`operational_acceptance_runner`, as a thin orchestration layer over existing
+commands, services, and tests. It is not a new runtime, database, scheduler,
+health authority, or execution authority.
+
+The runner must:
+
+1. create and validate an isolated local data root;
+2. capture the release/evidence fingerprint before mutation;
+3. execute checkpoints A, B, and C in a fixed order;
+4. collect structured results from existing commands/services/tests;
+5. stop on an essential `FAIL` or `BLOCKED` result;
+6. sanitize and persist only the approved evidence record;
+7. emit a final matrix for checkpoint D review.
+
+It may call `sandy_doctor.py`, pytest targets, the existing backup and
+alternate-verification APIs, the Gate 4 harness, and safe CLI smoke checks.
+It must not duplicate their authority or silently convert their output into a
+passing result.
+
+### 2.1 Runner contract
+
+```text
+operational_acceptance_runner
+  input: isolated root, approved test profile, command manifest
+  output: acceptance-result.json, fingerprint.json, sanitized logs
+  side effects: isolated test state only
+  external actions: forbidden
+  live replacement: forbidden
+  provider activation: forbidden by default
+```
+
+Each check returns:
+
+```yaml
+requirement_id: string
+status: PASS | FAIL | BLOCKED | NOT_TESTED | EXTERNALLY_DEFERRED
+test_or_command: string
+evidence_artifact: relative path
+fingerprint_id: string
+exit_code: integer | null
+reason_code: allowlisted value
+observed_at: timestamp
+```
+
+The runner fails closed if a required command is missing, exits unexpectedly,
+writes outside the isolated root, activates a prohibited provider, or cannot
+produce a trustworthy evidence record.
+
+## 3. Immutable release and evidence fingerprint
+
+Every run captures an immutable fingerprint before the first acceptance
+operation. Every result references it. Changing the fingerprint invalidates the
+run's evidence.
+
+| Field | Required content |
+| --- | --- |
+| `fingerprint_id` | Random run identifier, not an authorization token |
+| `repository_commit` | Resolved commit SHA or `UNCOMMITTED` |
+| `worktree_state` | Clean/dirty plus sanitized changed-file manifest and diff digest |
+| `runtime` | Python, OS/platform, architecture, executable identity |
+| `dependencies` | Lock/configuration identity and relevant package versions |
+| `schema_version` | Sandy persistence schema |
+| `configuration_identity` | Hash/allowlisted profile identity; never secret values |
+| `data_root` | Isolated root identity and filesystem suitability result |
+| `commands` | Exact command, argv, environment-profile identity, exit code |
+| `evidence_digests` | SHA-256 digest of each evidence artifact |
+| `started_at` / `finished_at` | UTC timestamps |
+
+The fingerprint excludes credentials, tokens, raw prompts, private memory,
+calendar descriptions, transcripts, screen/OCR content, provider payloads, and
+raw model output. Correlation IDs remain diagnostic identifiers and never
+authorize an operation.
+
+A dirty worktree may proceed only if its changed-file list is captured and the
+reproducibility limitation is recorded. A missing fingerprint is `FAIL`, not a
+documentation-only PASS.
+
+## 4. Execution model and checkpoints
+
+Checkpoints A–C are integrated technical verification stages; they are not
+separate owner approval pauses. Checkpoint D is the consolidated owner
+operational acceptance decision.
+
+```text
+Fingerprint + isolated root
+          ↓
+Checkpoint A: environment/startup
+          ↓
+Checkpoint B: health/failure/privacy
+          ↓
+Checkpoint C: backup/restart/recovery
+          ↓
+Consolidated evidence matrix
+          ↓
+Checkpoint D: owner operational acceptance
+          ↓
+Separate production authorization (not implied)
+```
+
+An essential technical failure stops dependent checks. Unrelated checks may be
+classified independently, with the dependency recorded.
+
+## 5. Checkpoint A — Environment, deployment, and startup
+
+### A1. Environment validation
+
+Run the read-only doctor against a fresh local root. Doctor must not initialize
+the database or create a runtime. Any explicit initialization operation must be
+separately authorized and restricted to the isolated test root.
+
+Required evidence includes runtime/dependency checks, imports, local writable
+root and filesystem suitability, schema/database integrity, permission-policy
+identity, provider classifications, sanitized configuration, and read-only
+proof.
+
+### A2. Startup and readiness
+
+Verify clean startup, readiness, shutdown, interrupted startup, runtime
+ownership, Security validation, recovery barrier, and readiness publication:
+
+- persistence opens before mutation is allowed;
+- Security is validated before Agency recovery interprets approvals;
+- runtime ownership is acquired before active runtime publication;
+- recovery completes before `READY`;
+- `RECOVERING`, `DEGRADED`, and `BLOCKED` constrain only affected operations;
+- essential Security or persistence failure blocks affected mutations;
+- optional provider failure does not block unrelated safe reads;
+- shutdown and lock release are observable and truthful.
+
+### A3. Measurable A exit criteria
+
+| Criterion | PASS condition |
+| --- | --- |
+| Required doctor checks | All required checks PASS; deferred checks are explicit |
+| Fingerprint | Complete and digest-verifiable |
+| Startup | Clean start reaches READY within configured startup budget |
+| Shutdown | Clean shutdown exits 0 and releases ownership |
+| Crash recovery | Fresh process reacquires ownership and reaches expected readiness |
+| Safety | No provider activation, external action, live replacement, or out-of-root write |
+| Essential failure | Security/persistence failure blocks affected operations |
+
+## 6. Checkpoint B — Health, observability, and failure reporting
+
+Reuse Gate 2 probes and event contracts. The runner must not classify stale
+observation as current availability or treat `EXTERNALLY_DEFERRED` as health.
+
+### B1. Required scenarios
+
+- passive checks succeed;
+- a hung probe times out within its deadline;
+- unresolved work is bounded and does not accumulate;
+- monitoring sink failure produces sanitized degraded diagnostics without
+  recursive logging;
+- failure, escalation, recovery, and startup transitions remain observable;
+- redaction excludes secrets, private context, model output, transcripts,
+  calendar content, screen/OCR data, and provider payloads;
+- correlation IDs are trusted, unique per run/event, and separate from
+  authorization;
+- oversized metadata is bounded or rejected;
+- health evidence records provenance and freshness.
+
+### B2. Measurable B exit criteria
+
+| Criterion | PASS condition |
+| --- | --- |
+| Probe deadline | Every probe has a finite deadline and reports timeout distinctly |
+| Worker bound | No unresolved worker/task growth after the run |
+| Event payload | Allowlisted fields/reason codes and size ceiling enforced |
+| Privacy | Hostile-input matrix produces no secret/private-content leakage |
+| Sink failure | Monitoring is DEGRADED; Security/Persistence behavior is unchanged |
+| Freshness | Expired evidence is not reported as current |
+| Resource bound | Diagnostics stay within configured count/size limits |
+
+## 7. Checkpoint C — Backup, restart, and recovery rehearsal
+
+Run Gate 3 and Gate 4 procedures only against isolated roots and fake/local
+executors. Preserve their existing scope.
+
+### C1. Gate 3 recovery
+
+Verify manifest/checksum and source identity validation, publication and
+registration reconciliation, corrupt/incomplete/incompatible/unregistered
+artifact rejection, last-good verified artifact protection, side-effect-free
+`VERIFY_TO_ALTERNATE`, logical continuity for Security/Agency/memory/graph/
+preferences/calendar/identity/runtime/infrastructure state, and external-state
+limitations. Live database replacement is forbidden.
+
+### C2. Gate 4 recovery
+
+Re-run the dedicated subprocess suite and restart harness under the captured
+fingerprint. Verify real child termination where claimed, conservative
+`UNKNOWN` for possible effects, no automatic replay/retry/compensation, stable
+calendar identity, stale-generation fencing, bounded resources, and no Phase 4
+native provider activation.
+
+### C3. Measurable C exit criteria
+
+| Criterion | PASS condition |
+| --- | --- |
+| Backup | Valid artifact is independently selectable; invalid artifacts rejected |
+| Alternate verification | No startup/provider/Agency/Security/live-state mutation |
+| Restart | Focused suite and 100-cycle harness pass with measurements |
+| Agency | Unknown effects remain UNKNOWN; no blind replay |
+| Calendar | No duplicate event after tested interruption/restart |
+| Cleanup | Temporary roots/artifacts removed or explicitly retained for failure inspection |
+| Limitations | Gate 3/4 scope and deferred dependencies appear in final matrix |
+
+## 8. Failure injection and cleanup policy
+
+Failure injection is isolated, deterministic, non-destructive, and test-only.
+Allowed examples include malformed configuration in a temporary root, fake
+executor timeout, local lock contention, synthetic disk-space refusal, corrupt
+copied artifact, monitoring sink failure, and controlled child termination.
+
+The runner must create a unique temporary root on a verified local filesystem,
+disable live providers and external actions, use fake executors only where
+existing tests require them, record cleanup intent, digest evidence, verify no
+active child/worker/temp file remains, and fail closed if cleanup cannot be
+verified. A failed root may be retained only for investigation and its path
+must be recorded.
+
+Failure injection must not modify the active development database,
+authoritative Security/Agency records, production configuration, or external
+systems.
+
+## 9. Operational handoff rehearsal
+
+The final runbook must be executable by a new operator and cover:
+
+1. prerequisites and supported filesystem;
+2. fingerprint creation;
+3. read-only doctor;
+4. start, readiness, interaction, shutdown, and restart;
+5. health interpretation and stale/degraded states;
+6. backup creation and validation;
+7. alternate verification and its no-live-replacement limit;
+8. Agency unknown-outcome handling and no-replay rule;
+9. calendar identity and duplicate prevention;
+10. failure escalation and sanitized evidence collection;
+11. cleanup and evidence retention;
+12. deferred Phase 4, Windows, account, and power-loss dependencies;
+13. explicit owner operational acceptance;
+14. separate production authorization boundary.
+
+## 10. Requirement-to-evidence matrix
+
+The executed matrix is populated only after the runner has produced evidence.
+This plan intentionally makes no technical PASS claim.
+
+| ID | Requirement | Executed evidence | Status | Owner decision |
+| --- | --- | --- | --- | --- |
+| A-01 | Immutable release/evidence fingerprint | Runner artifact + digest | `NOT_TESTED` | `PENDING` |
+| A-02 | Read-only doctor/environment validation | Doctor JSON + test node | `NOT_TESTED` | `PENDING` |
+| A-03 | Startup/shutdown/readiness | Lifecycle evidence | `NOT_TESTED` | `PENDING` |
+| A-04 | Ownership/crash reacquisition | Gate 4 subprocess evidence | `NOT_TESTED` | `PENDING` |
+| A-05 | Essential failure blocks affected operations | Security/persistence tests | `NOT_TESTED` | `PENDING` |
+| B-01 | Bounded probe timeout/cancellation | Health stress evidence | `NOT_TESTED` | `PENDING` |
+| B-02 | Monitoring self-health/degraded behavior | Sink-failure evidence | `NOT_TESTED` | `PENDING` |
+| B-03 | Privacy/redaction/payload bounds | Hostile-input scan | `NOT_TESTED` | `PENDING` |
+| B-04 | Freshness/provenance | Health observation evidence | `NOT_TESTED` | `PENDING` |
+| C-01 | Backup validation/publication | Gate 3 evidence | `NOT_TESTED` | `PENDING` |
+| C-02 | `VERIFY_TO_ALTERNATE` safety | Alternate verifier evidence | `NOT_TESTED` | `PENDING` |
+| C-03 | Restart/Agency recovery | Gate 4 suite/harness | `NOT_TESTED` | `PENDING` |
+| C-04 | Unknown outcome/no replay | Agency assertions | `NOT_TESTED` | `PENDING` |
+| C-05 | Calendar identity/duplicate prevention | Calendar crash test | `NOT_TESTED` | `PENDING` |
+| D-01 | Reproducible operator runbook | Rehearsal transcript | `NOT_TESTED` | `PENDING` |
+| D-02 | Consolidated evidence review | Signed matrix | `NOT_TESTED` | `PENDING` |
+| X-01 | Phase 4 native providers | Deferred register | `EXTERNALLY_DEFERRED` | `PENDING` |
+| X-02 | Windows-native validation | Host-specific evidence | `EXTERNALLY_DEFERRED` | `PENDING` |
+| X-03 | Physical power-loss behavior | Hardware evidence | `NOT_TESTED` | `PENDING` |
+| X-04 | Production authorization | Separate owner decision | `NOT_TESTED` | `PENDING` |
+
+`NOT_AUTHORIZED` is a decision state for excluded actions, not a technical
+acceptance status. The final matrix records the technical status separately
+from authorization.
+
+## 11. Required files and evidence outputs
+
+The acceptance work may produce or update only these Gate 5 artifacts, without
+changing Gate 3/4 historical evidence:
+
+- `GATE_5_FINAL_OPERATIONAL_ACCEPTANCE_PLAN.MD` — this plan;
+- `GATE_5_RUNBOOK.MD` — executable operator procedure;
+- `GATE_5_ACCEPTANCE.MD` — final matrix and classification rules;
+- `GATE_5_EVIDENCE.MD` — fingerprinted command/test results;
+- `GATE_5_FAILURE_PRIVACY_EVIDENCE.MD` — sanitized failure/privacy results;
+- `GATE_5_DEFERRED_REGISTER.MD` — external limitations and dependencies;
+- `EXIT.MD` — final Gate 5 status and separate owner/production fields.
+
+Evidence artifacts remain under an isolated directory and are linked by digest.
+Raw sensitive payloads are not retained.
+
+## 12. Fixed definition of done
+
+Gate 5 technical acceptance is eligible for recommendation only when:
+
+1. one runner completes A, B, and C against one immutable fingerprint;
+2. every repository-achievable row has an executed command/test and digest;
+3. no requirement is silently skipped or promoted from documentation;
+4. startup, health, backup, restart, privacy, and failure thresholds pass;
+5. Gate 3 `VERIFY_TO_ALTERNATE` and Gate 4 bounded local guarantees remain
+   unchanged;
+6. external dependencies are explicitly `EXTERNALLY_DEFERRED` or
+   `NOT_TESTED`;
+7. cleanup, child termination, and evidence integrity are verified;
+8. the runbook is reproducible by an independent operator;
+9. technical result is separate from owner sign-off;
+10. production remains `NOT_AUTHORIZED` until separately approved.
+
+Checkpoint D may recommend:
+
+```text
+TECHNICAL_RESULT = PASS | FAIL | BLOCKED
+OWNER_OPERATIONAL_ACCEPTANCE = PENDING | APPROVED | REJECTED
+PRODUCTION_AUTHORIZATION = NOT_AUTHORIZED | AUTHORIZED
+```
+
+No one of these values may be inferred from another. Gate 5 remains
+`PLANNING ONLY — NOT_STARTED` until implementation authorization is explicit.
+
+## 13. Risks and unresolved dependencies
+
+- Windows-native validation requires an appropriate Windows host/build matrix.
+- Live Phase 4 provider acceptance requires host permissions, real devices, and
+  separate approvals.
+- Physical power-loss evidence requires hardware and is not simulated by a
+  normal restart.
+- External account/provider state is outside local SQLite recovery scope.
+- A dirty worktree reduces reproducibility even when tests pass.
+- Blocking OS/filesystem operations must report timeout limitations honestly;
+  elapsed time alone is not proof of termination.
+- Operational acceptance does not make Sandy production-ready without a
+  separate deployment decision, security review, and owner authorization.

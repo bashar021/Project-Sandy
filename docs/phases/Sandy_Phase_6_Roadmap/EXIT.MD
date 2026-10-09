@@ -182,6 +182,47 @@ Gate 4 official closure: PASS — repository-achievable local scope
 Gate 5: PLANNING ONLY / NOT_AUTHORIZED
 Production deployment: NOT_AUTHORIZED
 Live database replacement: NOT_AUTHORIZED
+
+## 9. Gate 5 integrated operational acceptance — owner accepted local scope
+
+Gate 5 Checkpoints A, B, and C were executed together against one isolated
+local data root. The technical result is limited to repository-achievable
+local behavior; it is not production authorization.
+
+```text
+Gate 5 technical result: PASS — repository-achievable isolated scope verified
+Gate 5 owner operational acceptance: APPROVED — 2026-10-09
+Production authorization: NOT_AUTHORIZED
+Stage F local operational acceptance: CLOSED
+Evidence root: /private/tmp/sandy-gate5-final-rehearsal
+Fingerprint: gate5-8bb970abab7c9dd0dd2899d2
+Focused Gate 2 + Gate 4 checks: 39 passed in 16.80s
+Gate 4 restart harness: PASS — 100 cycles; 29.624s; crash_release=PASS
+Full regression: 1099 passed, 8 skipped in 166.33s
+```
+
+The eight skipped tests remain explicitly deferred: four require
+`SANDY_LIVE_ACCEPTANCE=1` for live Phase 4 providers, and four require
+`SANDY_LIVE_MODEL_TESTS=1` (Gemini additionally requires credentials). Physical
+power-loss behavior remains `NOT_TESTED`; Windows-native and live-provider
+acceptance remain `EXTERNALLY_DEFERRED`.
+
+Gate 5 artifacts:
+
+- `GATE_5_FINAL_OPERATIONAL_ACCEPTANCE_PLAN.MD`
+- `GATE_5_RUNBOOK.MD`
+- `GATE_5_ACCEPTANCE.MD`
+- `GATE_5_EVIDENCE.MD` (to be generated from the evidence root)
+- `GATE_5_FAILURE_PRIVACY_EVIDENCE.MD`
+- `GATE_5_DEFERRED_REGISTER.MD`
+
+The complete operator runbook was rehearsed end-to-end from the fresh root.
+Cleanup retained the intentional evidence directory, removed all runner-owned
+temporary state, reaped all tracked child processes, and found no unexpected
+orphans. This technical result does not record owner operational acceptance
+and does not authorize production deployment, live database replacement, live
+providers, or external Agency actions. Gate 5 is closed only for the bounded
+local repository scope recorded above; deferred dependencies remain unchanged.
 ```
 
 Evidence commands and current results:

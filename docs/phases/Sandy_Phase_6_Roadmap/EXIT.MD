@@ -207,6 +207,15 @@ The eight skipped tests remain explicitly deferred: four require
 power-loss behavior remains `NOT_TESTED`; Windows-native and live-provider
 acceptance remain `EXTERNALLY_DEFERRED`.
 
+Current owner dependency decisions are recorded in
+`GATE_5_DEFERRED_REGISTER.MD`: Windows validation remains externally deferred;
+macOS screen, microphone, and location tests have conditional approval proposed
+but require separate bounded-test authorization; real vision/audio providers
+remain deferred; physical power-loss testing has no waiver; Phase 5 live
+acceptance is conditional on the intended release scope; and the production
+target/configuration remains pending. No live test or deployment is authorized
+by this record.
+
 Gate 5 artifacts:
 
 - `GATE_5_FINAL_OPERATIONAL_ACCEPTANCE_PLAN.MD`

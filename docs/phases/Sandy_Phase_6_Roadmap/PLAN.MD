@@ -1144,3 +1144,12 @@ gate after each:
 
 Only after that slice passes should Stage 3 approval expiry/revocation and
 Stage 4 controlled execution begin.
+Phase 6A and the future Multi-Device Sandy workstream are downstream planning
+extensions, not part of this frozen Phase 6 implementation authority. They must
+reuse Phase 6 Security, Agency, persistence, idempotency, verification, and
+recovery boundaries and may not create parallel execution or authorization
+systems. See:
+
+- `docs/phases/Sandy_Phase_6A_Roadmap/`
+- `docs/phases/MULTI_DEVICE_SANDY_Roadmap/`
+- `docs/phases/MULTI_DEVICE_CAPABILITY_EVOLUTION_REGISTER.MD`

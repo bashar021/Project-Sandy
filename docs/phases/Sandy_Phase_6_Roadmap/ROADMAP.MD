@@ -1,6 +1,6 @@
 # Phase 6 — Agency & Action Roadmap
 
-**Status:** Architecture-frozen; Stages 0–10 implemented; Phase 6 closure evidence pending review
+**Status:** Architecture-frozen; Stages 0–10 implemented; Stage F local operational acceptance closed with documented external limitations
 **Depends on:** Phase 1–5  
 **Primary output:** verified authorized action execution
 

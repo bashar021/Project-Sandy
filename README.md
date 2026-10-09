@@ -1,4 +1,6 @@
-export SANDY_DATA_DIR="$(mktemp -d /tmp/sandy-phase2-final-acceptance.XXXXXX)"
+cd /Users/basharalam/Desktop/my-apps/project-sandy
+
+export SANDY_DATA_DIR="$(mktemp -d /private/tmp/sandy-screen-chat.XXXXXX)"
 
 MODEL_PROVIDER=ollama \
 MODEL_NAME=llama3:8b \

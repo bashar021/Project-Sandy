@@ -88,6 +88,46 @@ complete by the provider boundary alone:
 | Test physical sensors/devices | Phase 4 live acceptance | Pending/optional | Requires available real hardware; generic physical contracts do not require hardware. |
 | Prove live provider restart/recovery | Phase 4 live acceptance | Pending | Requires stopping/restarting real providers and observing recovery. |
 
+## Phase 14 — Native permission-consent onboarding
+
+The current native helpers safely fail closed when macOS permission is
+`undetermined`, but the explicit user-facing permission request flow is not yet
+implemented. Track it as Phase 14 work; do not treat it as a permission bypass
+or weaken the current Phase 4 acceptance boundary.
+
+| Item | Owner | Status | Scope |
+| --- | --- | --- | --- |
+| Stable macOS helper/application identity | Phase 14 | Deferred | Bundle identity, usage descriptions, and release packaging requirements. |
+| Explicit `request_permission` operation | Phase 14 | Deferred | Security-authorized, user-approved OS permission request; no capture by itself. |
+| Location permission onboarding | Phase 14 | Deferred | Core Location request, result reconciliation, one-shot bounded acquisition. |
+| CLI/chat consent flow | Phase 14 | Deferred | Explain scope, ask approval, handle decline/cancel, and avoid implicit prompts. |
+| Screen and microphone consent reuse | Phase 14 with Phase 6A | Deferred | Reuse existing provider/session contracts; no second permission authority. |
+| Revocation, timeout, restart, and cleanup acceptance | Phase 14 | Deferred | Deterministic and separately authorized live tests. |
+
+Phase 14 is not a blocker for the current production-scope decision because
+the existing behavior remains fail-closed: no permission means no acquisition.
+It is required before Sandy can offer a complete guided permission experience
+for these native capabilities.
+
+## Limited first-production-release exclusions
+
+The first release is intentionally limited to local typed interaction and
+accepted local capabilities. The complete scope is recorded in
+`docs/FIRST_PRODUCTION_RELEASE_SCOPE.MD`.
+
+The following must remain excluded from the first release and tracked in their
+later workstreams:
+
+| Capability | Later workstream | Current rule |
+| --- | --- | --- |
+| Native screen capture | Phase 4 live acceptance + Phase 14 | Do not advertise or activate without live acceptance and consent flow. |
+| Native microphone capture | Phase 6A + Phase 14 | Do not advertise voice recording or transcription. |
+| Native location capture | Phase 4 live acceptance + Phase 14 | Do not claim current location or request permission implicitly. |
+| Remote devices | Phase 13 | No remote capture, control, pairing, or transport. |
+| External email/calendar actions | Future provider/security phase | Draft or local-calendar behavior only; external mutation fails closed. |
+| Live external Agency actions | Future approved adapters | No external dispatch, retry, replay, or fabricated outcome. |
+| Background voice activation | Phase 6A and later Phase 13 | Typed/push-to-talk scope only; no always-listening behavior. |
+
 ## Phase 5 remaining external acceptance
 
 The repository-owned Phase 5 contracts, kernel wiring, safety boundaries, and

@@ -5,7 +5,7 @@
 **Project:** Sandy
 **Master feature source:** `docs/specifications/features.md`
 **Feature count:** 6,255 numbered capability statements across 43 capability families
-**Roadmap:** 12 dependency-ordered phases in 4 eras
+**Roadmap:** 13 dependency-ordered phases in 5 eras, plus Phase 6A local foundation
 **Current date:** 2026-10-07
 **Code changed by this document:** None
 
@@ -48,9 +48,11 @@ does not mean every product capability that depends on it is complete.
 | 1 — Sandy Core | Complete foundation; retain regression coverage | Phase 1 roadmap and closure reports |
 | 2 — Intelligence & Continuity | **Complete — closed** | `docs/phases/phase-2/phase-2-completion.md` |
 | 3 — Memory & Personal Knowledge | **Complete — closed** | `docs/phases/Sandy_Phase_3_Roadmap/10_PHASE_3_FINAL_CLOSURE_REPORT.md` |
-| 4 — Context & Perception | **Planned — implementation not started** | `docs/phases/Sandy_Phase_4_Roadmap/` |
-| 5 — Interaction & Communication | Planned | This roadmap |
-| 6 — Agency & Action | Planned | This roadmap |
+| 4 — Context & Perception | **Implementation partial; final live acceptance deferred** | `docs/phases/Sandy_Phase_4_Roadmap/EXIT.MD` and deferred register |
+| 5 — Interaction & Communication | **Repository implementation complete; live/provider acceptance pending** | `docs/phases/Sandy_Phase_5_Roadmap/ACCEPTANCE_FINAL.MD` |
+| 6 — Agency & Action | **Stage F local operational acceptance closed; external limitations preserved** | `docs/phases/Sandy_Phase_6_Roadmap/EXIT.MD` |
+| 6A — Local Voice & Sensor Foundation | **Planned — documentation only** | `docs/phases/Sandy_Phase_6A_Roadmap/` |
+| 13 — Multi-Device Sandy & Remote Capability Orchestration | **Planned — dedicated future phase** | `docs/phases/Sandy_Phase_13_Roadmap/` |
 | 7 — Reasoning, Decision & Planning | Planned | This roadmap |
 | 8 — Research, Learning & Creativity | Planned | This roadmap |
 | 9 — Life Intelligence | Planned | This roadmap |
@@ -68,14 +70,16 @@ Phase 1 Core
   → Phase 2 Intelligence / Continuity
     → Phase 3 Durable Personal Knowledge
       → Phase 4 Current Context / Perception
-        → Phase 5 Communication / Interface
+      → Phase 5 Communication / Interface
           → Phase 6 Authorized Action / Autonomy
-            → Phase 7 Decisions / Planning / Prediction
+            → Phase 6A Local Voice / Sensor Foundation
+                → Phase 7 Decisions / Planning / Prediction
               → Phase 8 Research / Learning / Creativity
                 → Phase 9 Life Intelligence
                   → Phase 10 Finance / Business
                     → Phase 11 Multi-Agent / Self-Improvement
-                      → Phase 12 Unified Personal Intelligence
+                    → Phase 12 Unified Personal Intelligence
+                      → Phase 13 Multi-Device / Remote Capability Orchestration
 ```
 
 Cross-cutting controls apply to every phase:
@@ -99,7 +103,9 @@ phases; they are accepted only when all required supporting systems pass.
 | Personal entities, people, projects, relationships, timelines | 3 | 4, 5, 9 | Closed for supported structured knowledge; broader social intelligence is future. |
 | Current time, activity, location, meetings, devices, environment | 4 | 3, 5, 6, 9 | Planned. |
 | Screen, image, document, audio, speech, multimodal perception | 4 | 5, 6, 8, 9 | Planned; fixture-first and provider-aware. |
-| Natural chat, voice, messaging, tone, personality, meeting interface | 5 | 2, 3, 4, 9 | Planned. |
+| Natural chat, voice, messaging, tone, personality, meeting interface | 5 | 2, 3, 4, 6A, 9 | Phase 5 local interaction scope; voice foundation continues in 6A. |
+| Local microphone capture, push-to-talk, speech ingress, local audio provenance | 6A | 4, 5, 6, MD | New bounded local foundation; remote control is excluded. |
+| Device identity, pairing, transport, remote capability orchestration | 13 | 4, 5, 6, 6A, 7–12 | Deferred dedicated phase; not part of 6A. |
 | Search, research retrieval, source analysis, synthesis | 8 | 3, 4, 5, 7 | Planned; basic retrieval is not full research. |
 | External actions, workflows, approvals, autonomy, verification | 6 | 4, 5, 7, 9, 10 | Planned; Phase 3 Agency is the safety foundation only. |
 | Goals, decisions, plans, prediction, simulation, uncertainty | 7 | 3, 4, 6, 8 | Planned; basic reasoning is not full planning intelligence. |
@@ -408,9 +414,39 @@ A persistent personal intelligence that can understand, remember, reason,
 communicate, act, verify, learn, and improve while remaining bounded by user
 authority and system governance.
 
+## Era 5 — Become a distributed personal intelligence
+
+## Phase 13 — Multi-Device Sandy & Remote Capability Orchestration
+
+**Status:** Planned — dedicated future phase; implementation not started.
+**Dependency:** Phase 6A plus the completed contracts and governance from
+Phases 7–12.
+
+### Owns
+
+Device identity and trusted registration, cryptographic pairing, credential
+lifecycle, authenticated transport, versioned capability negotiation,
+device-specific sensor selection, cross-device bounded sessions, durable remote
+command identity, target-local consent, offline reconciliation, cross-device
+response routing, artifact transfer and retention, companion applications,
+platform adapters, resource arbitration, and future authority migration.
+
+### Must not assume
+
+Every platform supports identical permissions, background capture, sensor APIs,
+or continuous connectivity. Unsupported platform behavior must remain explicit.
+Remote transport does not gain Security or Agency authority, and transport
+acknowledgement does not prove physical effect.
+
+### Exit output
+
+Sandy can operate as one trusted assistant across accepted devices while
+preserving one authority model, exact target binding, local permission rules,
+bounded sessions, provenance, recovery, privacy, and human control.
+
 ## 6. Cross-phase acceptance model
 
-Each phase has four gates:
+Each phase or named workstream has four gates:
 
 ### Gate A — Contract
 

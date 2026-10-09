@@ -4,7 +4,12 @@
 
 This directory contains the architecture documentation for Sandy divided into 14 fundamental architectural systems.
 
-The architecture is intentionally separated from the 12 development phases.
+The 14 architecture parts describe system ownership, not development phase
+numbers. Development includes Phases 1–14 and Phase 6A; see the
+[current status board](../../roadmap/STATUS.md).
+
+This reference includes intended future architecture. Consult phase acceptance
+before treating an interface, provider or distributed system as implemented.
 
 - **Development phases** describe *when capabilities should be built*.
 - **Architecture parts** describe *what fundamental systems Sandy is made of*.

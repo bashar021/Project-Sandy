@@ -21,7 +21,7 @@ mkdir -p "$SANDY_RELEASE_DATA_DIR"
 chmod 700 "$SANDY_RELEASE_DATA_DIR"
 
 export SANDY_DATA_DIR="$SANDY_RELEASE_DATA_DIR"
-export SANDY_RELEASE_PROFILE="personal-local-v1"
+export SANDY_RELEASE_PROFILE="personal-local-voice-v1"
 export MODEL_PROVIDER="${MODEL_PROVIDER:-ollama}"
 export MODEL_NAME="${MODEL_NAME:-llama3:8b}"
 export MODEL_TEMPERATURE="${MODEL_TEMPERATURE:-0.7}"

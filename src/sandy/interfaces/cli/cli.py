@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 import select
 import sys
+import threading
 
 from src.sandy.core.kernel.kernel import create_kernel
 from src.sandy.cognition.context.audio import AudioError
@@ -40,6 +41,16 @@ def main() -> None:
         except Exception as exc:  # /voice remains usable without a hotkey.
             shortcut = None
             print(f"Push-to-talk shortcut unavailable: {exc}")
+        # Pre-warm the TTS worker in the background so the ML model is already
+        # loaded by the time the user triggers voice for the first time.
+        speaker = getattr(sandy.local_voice, "speaker", None)
+        if speaker is not None and speaker.available():
+            def _prewarm() -> None:
+                try:
+                    speaker._ensure_worker()
+                except Exception:  # noqa: BLE001
+                    pass
+            threading.Thread(target=_prewarm, daemon=True).start()
     print()
 
     session_id = None
@@ -119,14 +130,33 @@ def main() -> None:
                 )
                 session_id = result.session_id
                 if result.status == "responded":
-                    print(f"Sandy: {result.rendered_text}")
                     speaker = getattr(sandy.local_voice, "speaker", None)
+                    # Start synthesis in background so it runs while the user reads
+                    # the text response, minimising the gap between text and audio.
+                    synth_path: list = []
+                    synth_error: list = []
+                    synth_thread: threading.Thread | None = None
+                    if speaker is not None and result.rendered_text:
+                        def _synthesize() -> None:
+                            try:
+                                synth_path.append(speaker.synthesize(result.rendered_text))
+                            except Exception as exc:  # noqa: BLE001
+                                synth_error.append(exc)
+                        synth_thread = threading.Thread(target=_synthesize, daemon=True)
+                        synth_thread.start()
+                    print(f"Sandy: {result.rendered_text}")
                     if speaker is not None:
-                        try:
-                            speaker.speak(result.rendered_text)
-                        except Exception as exc:  # Text response remains valid.
-                            print(f"Sandy: Spoken reply unavailable: {exc}")
+                        if synth_thread is not None:
+                            synth_thread.join()
+                        if synth_error:
+                            print(f"Sandy: Spoken reply unavailable: {synth_error[0]}")
                             break
+                        if synth_path:
+                            try:
+                                speaker.play_path(synth_path[0])
+                            except Exception as exc:  # Text response remains valid.
+                                print(f"Sandy: Spoken reply unavailable: {exc}")
+                                break
                     else:
                         # A follow-up capture is meaningful only after a
                         # spoken answer, never after text-only output.

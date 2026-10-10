@@ -248,6 +248,13 @@ class SandyKernel:
     def shutdown(self) -> None:
         if self._shutdown_done:
             return
+        # Shut down the persistent TTS worker before releasing other resources.
+        speaker = getattr(getattr(self, "local_voice", None), "speaker", None)
+        if speaker is not None and hasattr(speaker, "shutdown"):
+            try:
+                speaker.shutdown()
+            except Exception:  # noqa: BLE001
+                pass
         # Shutdown must be able to clear the active-runtime marker; after that
         # point this process is intentionally fenced from all further writes.
         fence = self.state.get_runtime_fence()

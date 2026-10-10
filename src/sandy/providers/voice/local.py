@@ -11,6 +11,7 @@ import os
 import json
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -244,6 +245,10 @@ class WhisperCppSpeechProvider:
 class LocalChatterboxSpeaker:
     """Local-only Chatterbox Multilingual playback through its own runtime.
 
+    Keeps a single long-lived worker subprocess alive so the ML model is loaded
+    only once.  Each synthesis request sends JSON over stdin and reads the
+    result from stdout without reloading the model.
+
     The package uses a dedicated Python environment because its native ML
     dependencies need not be installed in Sandy's main application runtime.
     No model output or speech text is sent to a network service.
@@ -251,21 +256,27 @@ class LocalChatterboxSpeaker:
 
     provider_id = "chatterbox.multilingual.local"
 
-    def __init__(
-        self,
-        *,
-        project_root: Path,
-        runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
-    ) -> None:
+    # How long to wait for the worker to load the model on first start.
+    _WORKER_READY_TIMEOUT = 120.0
+    # How long to wait for a single synthesis response.
+    _SYNTHESIS_TIMEOUT = 120.0
+
+    def __init__(self, *, project_root: Path) -> None:
         self.project_root = Path(project_root)
         self.python = self.project_root / "runtime" / "voice" / "chatterbox-venv" / "bin" / "python"
         self.script = self.project_root / "scripts" / "sandy_chatterbox_tts.py"
         self.cache_root = self.project_root / "runtime" / "voice" / "huggingface"
         self.ready_marker = self.cache_root / "chatterbox-multilingual-ready.json"
-        self._run = runner
+        self._worker: subprocess.Popen[str] | None = None
+        self._lock = threading.Lock()
 
     def available(self) -> bool:
-        return self.python.is_file() and os.access(self.python, os.X_OK) and self.script.is_file() and self.ready_marker.is_file()
+        return (
+            self.python.is_file()
+            and os.access(self.python, os.X_OK)
+            and self.script.is_file()
+            and self.ready_marker.is_file()
+        )
 
     @staticmethod
     def _language(text: str) -> str:
@@ -274,38 +285,139 @@ class LocalChatterboxSpeaker:
         # Hindi-language synthesis.
         return "hi" if any("\u0900" <= char <= "\u097f" for char in text) else "en"
 
-    def speak(self, text: str) -> None:
-        text = text.strip()
-        if not text:
-            return
-        if len(text) > 4000:
-            raise LocalVoiceError("spoken response exceeds the local voice size limit")
-        if not self.available():
-            raise LocalVoiceError("local Chatterbox Multilingual model is not initialized")
-        descriptor, raw_path = tempfile.mkstemp(prefix="sandy-tts-", suffix=".wav", dir="/tmp")
-        os.close(descriptor)
-        output = Path(raw_path)
-        output.unlink(missing_ok=True)
-        request = {"text": text, "language": self._language(text), "output_path": str(output)}
-        env = {
+    def _env(self) -> dict[str, str]:
+        return {
             **os.environ,
             "HF_HOME": str(self.cache_root),
             "HUGGINGFACE_HUB_CACHE": str(self.cache_root / "hub"),
         }
+
+    def _ensure_worker(self) -> subprocess.Popen[str]:
+        """Return the running worker, starting it if needed."""
+        if self._worker is not None and self._worker.poll() is None:
+            return self._worker
+        # Start a new persistent worker process.
         try:
-            completed = self._run(
-                [str(self.python), str(self.script)], input=json.dumps(request), text=True,
-                capture_output=True, timeout=120, env=env, check=False,
+            proc = subprocess.Popen(
+                [str(self.python), str(self.script)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+                env=self._env(),
             )
-            if completed.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
+        except OSError as exc:
+            raise LocalVoiceError("local spoken response failed safely") from exc
+        # Wait for the "ready" signal \u2014 the model finishes loading here.
+        deadline = time.monotonic() + self._WORKER_READY_TIMEOUT
+        while time.monotonic() < deadline:
+            if proc.stdout is None:
+                break
+            line = proc.stdout.readline()
+            if not line:
+                break
+            try:
+                msg = json.loads(line.strip())
+                if msg.get("status") == "ready":
+                    self._worker = proc
+                    return proc
+            except json.JSONDecodeError:
+                continue
+        proc.kill()
+        proc.wait(timeout=5)
+        raise LocalVoiceError("local spoken response failed safely")
+
+    def synthesize(self, text: str) -> Path:
+        """Run TTS synthesis via the persistent worker and return the WAV path.
+
+        The caller owns the returned file and must delete it when done.
+        Raises LocalVoiceError on any failure.
+        """
+        text = text.strip()
+        if not text:
+            raise LocalVoiceError("nothing to synthesize")
+        if len(text) > 4000:
+            raise LocalVoiceError("spoken response exceeds the local voice size limit")
+        if not self.available():
+            raise LocalVoiceError("local Chatterbox Multilingual model is not initialized")
+
+        descriptor, raw_path = tempfile.mkstemp(prefix="sandy-tts-", suffix=".wav", dir="/tmp")
+        os.close(descriptor)
+        output = Path(raw_path)
+        output.unlink(missing_ok=True)
+
+        with self._lock:
+            try:
+                worker = self._ensure_worker()
+                request = json.dumps({
+                    "text": text,
+                    "language": self._language(text),
+                    "output_path": str(output),
+                })
+                if worker.stdin is None or worker.stdout is None:
+                    raise LocalVoiceError("local spoken response failed safely")
+                worker.stdin.write(request + "\n")
+                worker.stdin.flush()
+                deadline = time.monotonic() + self._SYNTHESIS_TIMEOUT
+                while time.monotonic() < deadline:
+                    line = worker.stdout.readline()
+                    if not line:
+                        # Worker died unexpectedly; clear it so next call restarts.
+                        self._worker = None
+                        raise LocalVoiceError("local spoken response failed safely")
+                    try:
+                        msg = json.loads(line.strip())
+                    except json.JSONDecodeError:
+                        continue
+                    if msg.get("status") == "ok":
+                        if not output.is_file() or output.stat().st_size == 0:
+                            self._safe_unlink(output)
+                            raise LocalVoiceError("local spoken response failed safely")
+                        return output
+                    if msg.get("status") == "error":
+                        self._safe_unlink(output)
+                        raise LocalVoiceError("local spoken response failed safely")
                 raise LocalVoiceError("local spoken response failed safely")
-            playback = self._run(["/usr/bin/afplay", str(output)], capture_output=True, text=True, timeout=120, check=False)
+            except LocalVoiceError:
+                self._safe_unlink(output)
+                raise
+            except Exception as exc:
+                self._safe_unlink(output)
+                raise LocalVoiceError("local spoken response failed safely") from exc
+
+    def play_path(self, path: Path) -> None:
+        """Play a WAV file produced by synthesize() and delete it afterwards."""
+        try:
+            playback = subprocess.run(
+                ["/usr/bin/afplay", str(path)], capture_output=True, text=True, timeout=120, check=False,
+            )
             if playback.returncode != 0:
                 raise LocalVoiceError("local audio playback failed safely")
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise LocalVoiceError("local spoken response failed safely") from exc
         finally:
-            self._safe_unlink(output)
+            self._safe_unlink(path)
+
+    def speak(self, text: str) -> None:
+        """Synthesize and immediately play text (blocking, sequential)."""
+        if not text.strip():
+            return
+        path = self.synthesize(text)
+        self.play_path(path)
+
+    def shutdown(self) -> None:
+        """Terminate the persistent worker if it is running."""
+        with self._lock:
+            if self._worker is not None:
+                if self._worker.poll() is None:
+                    self._worker.terminate()
+                    try:
+                        self._worker.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        self._worker.kill()
+                        self._worker.wait(timeout=2)
+                self._worker = None
 
     @staticmethod
     def _safe_unlink(path: Path) -> None:

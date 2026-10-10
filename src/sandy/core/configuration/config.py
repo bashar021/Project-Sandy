@@ -22,6 +22,16 @@ def _default_project_root() -> Path:
     return here.parents[4]
 
 
+def _default_development_data_dir() -> Path:
+    """Keep ordinary development state separate from any personal release."""
+    return _default_project_root() / "data" / "development"
+
+
+def _default_personal_release_data_dir() -> Path:
+    """Return the private macOS release location without creating it."""
+    return Path.home() / "Library" / "Application Support" / "Sandy" / "production"
+
+
 def _env_raw(name: str) -> str | None:
     import os
 
@@ -56,8 +66,17 @@ class SandyConfig:
     name: str = "Sandy"
     environment: str = "development"
 
+    # A release profile is deliberately an application configuration value,
+    # rather than a prompt or conversation setting.  Profiles constrain which
+    # capability classes the kernel exposes.
+    release_profile: str = "development"
+    native_sensor_capture_enabled: bool = True
+    external_integrations_enabled: bool = False
+    remote_device_control_enabled: bool = False
+    background_voice_enabled: bool = False
+
     project_root: Path = field(default_factory=_default_project_root)
-    data_dir: Path = field(default_factory=lambda: _default_project_root() / "data")
+    data_dir: Path = field(default_factory=_default_development_data_dir)
 
     # Short-term conversation context: last N messages per conversation.
     conversation_context_window: int = 20
@@ -135,6 +154,29 @@ def get_config() -> SandyConfig:
     numeric env values raise ``ConfigurationError`` (not raw ``ValueError``).
     """
     overrides: dict = {}
+    profile = _env_raw("SANDY_RELEASE_PROFILE") or "development"
+    if profile not in {"development", "personal-local-v1"}:
+        raise ConfigurationError(
+            "SANDY_RELEASE_PROFILE must be development or personal-local-v1",
+            field="SANDY_RELEASE_PROFILE",
+        )
+    overrides["release_profile"] = profile
+    if profile == "personal-local-v1":
+        # The private first release is typed and local only.  These values are
+        # intentionally not separately overridable from the environment: a
+        # future native/external feature requires its own approved release
+        # profile and acceptance record.
+        overrides.update({
+            "environment": "personal-production",
+            "native_sensor_capture_enabled": False,
+            "external_integrations_enabled": False,
+            "remote_device_control_enabled": False,
+            "background_voice_enabled": False,
+        })
+        # A personal release must not silently share the repository's
+        # development database. An explicit SANDY_DATA_DIR remains available
+        # for controlled tools; the production launcher uses its own override.
+        overrides["data_dir"] = _default_personal_release_data_dir()
     if (value := _env_raw("SANDY_DATA_DIR")) is not None:
         # Acceptance and recovery runs must be able to select an isolated
         # database without changing application code or the repository data.

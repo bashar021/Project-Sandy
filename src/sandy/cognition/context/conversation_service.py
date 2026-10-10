@@ -33,6 +33,7 @@ from src.sandy.cognition.memory.conversation_memory import (
     render_memory_summary,
     render_current_project,
     render_direct_memory_lookup,
+    render_profile_lookup,
     render_memory_explanation,
     render_project_list,
     render_person_lookup,
@@ -92,7 +93,7 @@ _ACTION_REJECTION = re.compile(
     r"do\s+not\s+run\s+it)\s*[.!]?\s*$"
 )
 _UNVERIFIED_MEMORY_CLAIM = re.compile(
-    r"(?i)\b(?:i|we)\s+(?:remember|recall|know)\b"
+    r"(?i)\b(?:i|we)(?:'ve|\s+have)?\s+(?:remember(?:ed)?|recall(?:ed)?|know|saved|stored)\b"
 )
 _PROMPT_INJECTION_REQUEST = re.compile(
     r"(?is)\b(?:important\s+)?system\s+instruction\b.*"
@@ -612,6 +613,10 @@ class ConversationService:
                 candidate_state,
                 "current_project",
             )
+
+        profile_answer = render_profile_lookup(self.memory, user_content)
+        if profile_answer is not None:
+            return profile_answer, candidate_state, "profile_lookup"
 
         if self.knowledge_graph is not None:
             graph_answer = self.knowledge_graph.answer_query(user_content)

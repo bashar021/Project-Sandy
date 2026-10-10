@@ -142,7 +142,14 @@ _EXPLAIN = re.compile(r"(?i)\bexplain what .* (?:asking|saying)\b")
 _NOTIFY = re.compile(r"(?i)\b(?:remind|notify|alert)\b")
 _SILENCE = re.compile(r"(?i)\b(?:be quiet|stay silent|do not disturb|don't interrupt|no notification)\b")
 _ACTION = re.compile(r"(?i)\b(?:send|delete|move|create|write|call|schedule|execute|run)\b")
-_MEMORY = re.compile(r"(?i)^\s*(?:remember|save|store|forget|delete memory|my preference is)\b")
+# Only explicit, user-directed memory language is a memory request.  Matching
+# these words anywhere in a sentence caused ordinary questions and quoted
+# content to be misrouted as persistence requests.
+_MEMORY = re.compile(
+    r"(?i)(?:^\s*(?:(?:please|just|kindly|okay|ok)\s+)*"
+    r"(?:remember|save|store|forget|delete memory|my preference is)\b|"
+    r"\b(?:please|kindly)\s+(?:remember|save|store)\b)"
+)
 _QUOTE = re.compile(r"(?:\"([^\"]*)\"|“([^”]*)”|‘([^’]*)’)", re.DOTALL)
 _RECIPIENT = re.compile(r"(?i:\b(?:to|with))\s+([A-Z][\w.-]*(?:\s+[A-Z][\w.-]*)?)")
 _PROFESSIONAL = re.compile(r"(?i)\bprofessional(?:ly)?\b")
@@ -160,10 +167,12 @@ def classify_interaction(content: str) -> InteractionIntent:
         raise InteractionRequestError("content must be non-empty")
     if _SILENCE.search(text):
         return InteractionIntent.SILENCE
+    # Explicit memory language must reach the confirmation-based memory path
+    # before generic action wording. Saving a fact never authorizes an action.
+    if _MEMORY.search(text) and not _QUOTE.search(text):
+        return InteractionIntent.MEMORY_REQUEST
     if _ACTION.search(text) and not _SUMMARY.search(text) and not _QUOTE.search(text):
         return InteractionIntent.ACTION_PROPOSAL
-    if _MEMORY.search(text):
-        return InteractionIntent.MEMORY_REQUEST
     if _DRAFT.search(text):
         return InteractionIntent.DRAFT
     if _TRANSLATE.search(text):

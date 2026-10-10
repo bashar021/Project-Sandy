@@ -69,6 +69,25 @@ def run_doctor(config: SandyConfig) -> DoctorReport:
     checks.append(DoctorCheck(
         "runtime", "PASS", f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     ))
+    if config.release_profile == "personal-local-v1":
+        checks.append(DoctorCheck(
+            "release_profile", "PASS", "personal-local-v1 limited local profile is active",
+        ))
+        exclusions_enabled = any((
+            config.native_sensor_capture_enabled,
+            config.external_integrations_enabled,
+            config.remote_device_control_enabled,
+            config.background_voice_enabled,
+        ))
+        checks.append(DoctorCheck(
+            "release_exclusions", "FAIL" if exclusions_enabled else "PASS",
+            "deferred native, remote, external, and background-voice capability classes are disabled"
+            if not exclusions_enabled else "a deferred capability class is enabled in the limited release profile",
+        ))
+    else:
+        checks.append(DoctorCheck(
+            "release_profile", "NOT_TESTED", "no limited-release profile is active", required=False,
+        ))
     checks.append(_import_check("required_imports", ("src.sandy.core.kernel", "src.sandy.infrastructure.persistence")))
     if not data_dir.exists():
         checks.append(DoctorCheck("data_directory", "BLOCKED", "configured data directory does not exist"))

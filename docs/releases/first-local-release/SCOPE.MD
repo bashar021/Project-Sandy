@@ -1,8 +1,9 @@
 # Sandy — First Production Release Scope
 
 **Scope:** Limited local, typed-interaction release  
-**Status:** Scope definition only; production deployment still requires a
-separate target, configuration, security review, and authorization decision
+**Status:** Authorized for a private local deployment on the owner's macOS
+host. The authorization is limited to this typed/local profile and does not
+extend to deferred sensors, remote devices, or external actions.
 
 ## Release objective
 
@@ -72,6 +73,11 @@ EXTERNAL_EMAIL = EXCLUDED
 EXTERNAL_CALENDAR_MUTATION = EXCLUDED
 LIVE_EXTERNAL_AGENCY_ACTIONS = EXCLUDED
 BACKGROUND_VOICE = EXCLUDED
-PRODUCTION_TARGET = PENDING
-PRODUCTION_AUTHORIZATION = NOT_AUTHORIZED
+PRODUCTION_TARGET = OWNER_MACOS_PRIVATE_LOCAL
+PRODUCTION_AUTHORIZATION = AUTHORIZED_LIMITED_LOCAL
 ```
+
+The executed launch and verification are recorded in
+[personal release acceptance](ACCEPTANCE.MD). This authorization does not
+apply to a public rollout, another machine, external accounts, live database
+replacement, or any excluded capability.

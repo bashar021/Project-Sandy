@@ -43,8 +43,8 @@ Completion is scoped. No percentage is inferred from document counts or tests.
 
 ## Release boundary
 
-[First release scope](../releases/first-local-release/SCOPE.MD) excludes native sensors, remote devices, background voice and live external actions. Exclusion requires release configuration and verification; this documentation does not disable a runtime capability.
+[First release scope](../releases/first-local-release/SCOPE.MD) is authorized only for the owner’s private typed/local macOS deployment. The runtime profile disables native sensors, remote devices, background voice and live external actions; [acceptance evidence](../releases/first-local-release/ACCEPTANCE.MD) records the bounded launch.
 
-[Deferred work](DEFERRED_WORK.md) retains requirements. Phase 5 closure and release configuration need explicit reconciliation; local Stage F acceptance is not production deployment authorization.
+[Deferred work](DEFERRED_WORK.md) retains requirements. Local Stage F acceptance does not authorize another host, a public rollout, or a deferred capability.
 
 Graph arrows show core reuse dependencies, not a complete scheduling graph. Phase 12/13 distributed sequencing and Phase 6A/14 consent integration require the decisions recorded in [dependency notes](DEPENDENCIES.md).

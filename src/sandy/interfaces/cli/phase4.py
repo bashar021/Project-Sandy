@@ -92,9 +92,13 @@ def handle_phase4_request(sandy: Any, text: str) -> str | None:
         return "Matching files:\n" + "\n".join(f"- {entry.ref.file_id}" for entry in results) if results else "No matching files."
 
     if lowered in {"take a screenshot", "screen.capture", "capture my screen"}:
+        if not sandy.config.native_sensor_capture_enabled:
+            return "Screen capture is unavailable in the personal local release. It is intentionally disabled until its separate consent and live-acceptance work is complete."
         return _capture(sandy, ScreenCaptureRequest(target="all"))
     match = re.fullmatch(r"capture display\s+(\d+)", command_text, re.IGNORECASE)
     if match:
+        if not sandy.config.native_sensor_capture_enabled:
+            return "Screen capture is unavailable in the personal local release. It is intentionally disabled until its separate consent and live-acceptance work is complete."
         return _capture(sandy, ScreenCaptureRequest(target="display", display=int(match.group(1))))
     if lowered in {"capture the current window", "capture current window"}:
         return "Current-window capture requires an explicitly approved window ID."

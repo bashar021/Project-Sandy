@@ -25,7 +25,8 @@ _IDENTITY_RE = re.compile(
 )
 _CAPABILITY_RE = re.compile(
     r"(?i)\b(?:"
-    r"can you|do you have permission|have i approved|"
+    r"can you\s+(?:do|perform|run|make|conduct|carry\s+out)\b|"
+    r"do you have permission|have i approved|"
     r"what (?:can you do|permissions?|capabilities?|access)|"
     r"what do you have access to|"
     r"are you (?:able|allowed)|send (?:an )?email|"

@@ -111,7 +111,7 @@ def test_user_name_is_confirmed_without_trusting_relationship_claims(kernel):
 
     proposal = kernel.conversation.send_message(
         conversation.conversation_id,
-        "I am Bashar Alam, your friend and host.",
+        "Please remember: I am Bashar Alam, your friend and host.",
     )
     assert "save your name" in proposal.response.lower()
     assert "friend" not in proposal.response.lower()
@@ -125,6 +125,69 @@ def test_user_name_is_confirmed_without_trusting_relationship_claims(kernel):
         item.content == "Your confirmed name is Bashar Alam."
         for item in _active_user_memories(kernel)
     )
+
+
+def test_explicit_memory_statement_wins_over_task_language_and_name_lookup(kernel):
+    conversation = _conversation(kernel)
+
+    proposal = kernel.conversation.send_message(
+        conversation.conversation_id,
+        "Please remember: I am Bashar Alam and I am your friend; help me with daily tasks.",
+    )
+    assert "save your name as Bashar Alam" in proposal.response
+    assert "current task" not in proposal.response.lower()
+    kernel.conversation.send_message(conversation.conversation_id, "yes")
+
+    answer = kernel.conversation.send_message(
+        conversation.conversation_id, "Can you tell me my name?"
+    )
+    assert answer.response == "Based on confirmed memory: Your confirmed name is Bashar Alam."
+
+
+def test_birthday_roommate_and_host_are_confirmed_before_persistence(kernel):
+    conversation = _conversation(kernel)
+
+    birthday = kernel.conversation.send_message(
+        conversation.conversation_id, "I was born on 2002 30th October."
+    )
+    assert "should i save" in birthday.response.lower()
+    assert not any("birthday" in item.content.lower() for item in _active_user_memories(kernel))
+    kernel.conversation.send_message(conversation.conversation_id, "yes")
+    birthday_answer = kernel.conversation.send_message(
+        conversation.conversation_id, "Do you know my birthday date?"
+    )
+    assert birthday_answer.response == "Based on confirmed memory: Your birthday is 2002-10-30."
+
+    roommate = kernel.conversation.send_message(
+        conversation.conversation_id, "My roommate is Deepak Singh Chauhan."
+    )
+    assert "should i save" in roommate.response.lower()
+    kernel.conversation.send_message(conversation.conversation_id, "yes")
+    roommate_answer = kernel.conversation.send_message(
+        conversation.conversation_id, "Who is my roommate?"
+    )
+    assert roommate_answer.response == "Based on confirmed memory: Deepak Singh Chauhan is your roommate."
+
+    host = kernel.conversation.send_message(
+        conversation.conversation_id, "I am Sandy's host."
+    )
+    assert "should i save" in host.response.lower()
+    kernel.conversation.send_message(conversation.conversation_id, "yes")
+    assert any(item.content == "You are Sandy's host." for item in _active_user_memories(kernel))
+
+
+def test_trailing_explicit_remember_enters_confirmation_flow(kernel):
+    conversation = _conversation(kernel)
+
+    proposed = kernel.conversation.send_message(
+        conversation.conversation_id,
+        "My roommate is Deepak Singh Chauhan; please remember that.",
+    )
+    assert "should i save" in proposed.response.lower()
+    confirmed = kernel.conversation.send_message(conversation.conversation_id, "yes")
+    assert "saved" in confirmed.response.lower()
+    answer = kernel.conversation.send_message(conversation.conversation_id, "Who is my roommate?")
+    assert answer.response == "Based on confirmed memory: Deepak Singh Chauhan is your roommate."
 
 
 def test_pending_project_is_reported_as_pending_not_missing(kernel):

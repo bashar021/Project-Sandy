@@ -533,7 +533,11 @@ def create_kernel(
     # capability; every mutation still requires exact Agency approval.
     security.bootstrap_grant_capability_execute("user-primary", calendar_capability_id)
     agency.register_executor(calendar_capability_id, LocalCalendarAgencyExecutor(calendar))
-    screen = ScreenCaptureService(MacOSScreenProvider(), config.data_dir / "screen_artifacts")
+    screen = ScreenCaptureService(
+        MacOSScreenProvider(),
+        config.data_dir / "screen_artifacts",
+        enabled=config.native_sensor_capture_enabled,
+    )
     file_router = FileProviderRouter()
     file_router.register(LocalFileProvider(config.data_dir))
     files = FileService(file_router)

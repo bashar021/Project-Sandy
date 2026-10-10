@@ -90,12 +90,15 @@ class ScreenProvider(Protocol):
 
 
 class ScreenCaptureService:
-    def __init__(self, provider: ScreenProvider, artifact_dir: Path) -> None:
+    def __init__(self, provider: ScreenProvider, artifact_dir: Path, *, enabled: bool = True) -> None:
         self.provider = provider
         self.artifact_dir = artifact_dir.resolve()
+        self.enabled = enabled
         self.artifact_dir.mkdir(parents=True, exist_ok=True)
 
     def capture(self, request: ScreenCaptureRequest, *, captured_at: str, operation_id: str | None = None) -> ScreenArtifact:
+        if not self.enabled:
+            raise ScreenCaptureError("screen capture is disabled by the active release profile")
         status = self.provider.permission_status()
         if status != ScreenProviderStatus.AVAILABLE:
             raise ScreenCaptureError(f"screen capture unavailable: permission status is {status}")

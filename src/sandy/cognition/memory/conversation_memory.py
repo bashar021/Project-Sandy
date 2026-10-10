@@ -45,6 +45,30 @@ _NAME_PATTERN = re.compile(
     r"(?P<value>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,4})"
     r"(?=\s+(?:your|and|as)\b|,\s*(?:your|and|as)\b|[.!?]|$)"
 )
+_SIMPLE_NAME_PATTERN = re.compile(
+    r"(?i)\b(?:my\s+name\s+is|i\s+am|i['’]m)\s+(?P<value>[^,.!?]+)"
+)
+_I_AM_PROFESSION_PATTERN = re.compile(
+    r"(?i)\b(?:i\s+am|i['’]m)\s+(?:a|an)\s+(?P<profession>"
+    r"(?:software|civil|mechanical|electrical|data|systems|web|computer)\s+"
+    r"(?:engineer|developer)|designer|teacher|student|doctor|lawyer|manager)\b"
+)
+_BIRTHDAY_YMD_PATTERN = re.compile(
+    r"(?i)\b(?:my\s+birthday\s+is(?:\s+on)?|i\s+was\s+born\s+on|"
+    r"my\s+date\s+of\s+birth\s+is)\s+(?P<year>\d{4})\s+(?P<day>\d{1,2})"
+    r"(?:st|nd|rd|th)?\s+(?P<month>[a-z]+)\b"
+)
+_BIRTHDAY_DMY_PATTERN = re.compile(
+    r"(?i)\b(?:my\s+birthday\s+is(?:\s+on)?|i\s+was\s+born\s+on|"
+    r"my\s+date\s+of\s+birth\s+is)\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?"
+    r"\s+(?P<month>[a-z]+)(?:\s*,?\s*(?P<year>\d{4}))?\b"
+)
+_RELATION_NAME_PATTERN = re.compile(
+    r"(?i)\bmy\s+(?P<relation>friend|colleague|room\s*mate|roommate)"
+    r"(?:'s\s+name)?\s+(?:is|as)\s+(?P<name>[A-Za-z][A-Za-z.'-]*"
+    r"(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})(?:[;,.!?]|$)"
+)
+_HOST_PATTERN = re.compile(r"(?i)\b(?:i\s+am|i['’]m)\s+(?:is\s+)?(?:your|sandy['’]s)\s+host\b")
 _PROFILE_PATTERN = re.compile(
     r"(?i)\bmy\s+profession\s+is\s+(?:in\s+)?(?P<profession>[^,.!?]+?)"
     r"(?:\s+and\s+my\s+role\s+is\s+(?:as\s+)?(?P<role>[^.!?]+?))?"
@@ -125,6 +149,18 @@ _DIRECT_MEMORY_QUERY = re.compile(
     r"(?i)^\s*(?:what(?:'s|\s+is)|do\s+you\s+know(?:\s+about)?|"
     r"tell\s+me\s+about)\s+(?P<subject>[^?.!]+?)\s*[?.!]*\s*$"
 )
+_USER_NAME_QUERY = re.compile(
+    r"(?i)^\s*(?:(?:can|could)\s+you\s+)?(?:tell\s+me|do\s+you\s+know|"
+    r"what(?:'s|\s+is))\s+(?:my\s+)?name\s*[?.!]*\s*$"
+)
+_BIRTHDAY_QUERY = re.compile(
+    r"(?i)^\s*(?:(?:do\s+you\s+know|tell\s+me|what(?:'s|\s+is)|when\s+is)\s+)?"
+    r"(?:my\s+)?birthday(?:\s+(?:date|day))?\s*[?.!]*\s*$"
+)
+_ROOMMATE_QUERY = re.compile(
+    r"(?i)^\s*(?:who\s+is|what(?:'s|\s+is)|do\s+you\s+know|tell\s+me)\s+"
+    r"my\s+room\s*mate\s*[?.!]*\s*$"
+)
 _FRIEND_NAME_QUERY = re.compile(
     r"(?i)\b(?:what\s+(?:is|['’]s)|do\s+yo?u?\s+know)\s+"
     r"(?:my\s+)?friend(?:['’]s)?\s+name\b"
@@ -192,6 +228,43 @@ def _canonical_person_name(value: str) -> str:
     if len(tokens) >= 2 and tokens[0].casefold() == tokens[1].casefold():
         tokens = tokens[1:]
     return " ".join(tokens)
+
+
+def _user_name_from_statement(value: str) -> str | None:
+    """Extract name tokens without absorbing relationship/profile clauses."""
+    match = _SIMPLE_NAME_PATTERN.search(value)
+    if match is None:
+        return None
+    stop_words = {
+        "and", "your", "my", "as", "a", "an", "the", "friend", "host",
+        "assistant", "working", "currently", "not", "i", "will", "am",
+    }
+    tokens: list[str] = []
+    for token in _clean_value(match.group("value")).split():
+        normalized = token.strip(".'-")
+        if not normalized or normalized.casefold() in stop_words:
+            break
+        tokens.append(normalized)
+        if len(tokens) == 4:
+            break
+    if not tokens:
+        return None
+    if len(tokens) == 1 and tokens[0].casefold() in {"developer", "engineer", "student"}:
+        return None
+    return " ".join(tokens)
+
+
+def _birthday_from_statement(value: str) -> str | None:
+    match = _BIRTHDAY_YMD_PATTERN.search(value) or _BIRTHDAY_DMY_PATTERN.search(value)
+    if match is None:
+        return None
+    try:
+        month = datetime.strptime(match.group("month")[:3].title(), "%b").month
+        supplied_year = match.groupdict().get("year")
+        birthday = datetime(int(supplied_year or 2000), month, int(match.group("day")))
+    except (TypeError, ValueError):
+        return None
+    return birthday.strftime("%Y-%m-%d") if supplied_year else birthday.strftime("--%m-%d")
 
 
 def _person_content(name: str, fact: str) -> str:
@@ -424,6 +497,31 @@ def render_direct_memory_lookup(memory_store: MemoryStore, text: str) -> str | N
     return f"Based on confirmed memory: {best.memory.content}"
 
 
+def render_profile_lookup(memory_store: MemoryStore, text: str) -> str | None:
+    """Answer core profile questions from exact durable-memory families."""
+    value = _strip_speaker_prefix(text)
+    family: str | None = None
+    if _USER_NAME_QUERY.fullmatch(value):
+        family = "user_name"
+    elif _BIRTHDAY_QUERY.fullmatch(value):
+        family = "user_birthday"
+    elif _ROOMMATE_QUERY.fullmatch(value):
+        family = "user_roommate"
+    if family is None:
+        return None
+    records = [
+        item.content for item in memory_store.recall_all(include_superseded=False)
+        if item.memory_type != "system" and item.source != "system"
+        and _family_matches(family, item.content)
+    ]
+    if records:
+        return "Based on confirmed memory: " + records[0]
+    # Retain the existing ordinary-conversation behavior until an explicit
+    # profile fact has actually been confirmed.  Once present, this exact
+    # lookup path is deterministic and cannot be replaced by model prose.
+    return None
+
+
 def render_memory_explanation(
     memory_store: MemoryStore,
     previous_answer: str | None,
@@ -532,6 +630,41 @@ def extract_memory_proposal(text: str) -> MemoryProposal | None:
     if _SECURITY_CLAIM.search(value):
         return None
 
+    birthday = _birthday_from_statement(value)
+    if birthday:
+        return MemoryProposal(
+            family="user_birthday",
+            value=birthday,
+            content=f"Your birthday is {birthday}.",
+        )
+
+    relation = _RELATION_NAME_PATTERN.search(value)
+    if relation:
+        name = _canonical_person_name(relation.group("name"))
+        relationship = re.sub(r"(?i)room\s*mate", "roommate", relation.group("relation"))
+        if name:
+            return MemoryProposal(
+                family="user_roommate" if relationship.casefold() == "roommate" else f"person:{name.casefold()}",
+                value=name,
+                content=_person_content(name, f"my {relationship}"),
+            )
+
+    if _HOST_PATTERN.search(value):
+        return MemoryProposal(
+            family="user_host_role",
+            value="host",
+            content="You are Sandy's host.",
+        )
+
+    profession_match = _I_AM_PROFESSION_PATTERN.search(value)
+    if profession_match:
+        profession = _clean_value(profession_match.group("profession"))
+        return MemoryProposal(
+            family="user_profession",
+            value=profession,
+            content=f"Your profession is {profession}.",
+        )
+
     for pattern in _PROJECT_PATTERNS:
         match = pattern.search(value)
         if match:
@@ -563,15 +696,21 @@ def extract_memory_proposal(text: str) -> MemoryProposal | None:
                 ),
             )
 
-    match = _NAME_PATTERN.search(value)
-    if match:
-        name = _clean_value(match.group("value"))
-        if name:
-            return MemoryProposal(
-                family="user_name",
-                value=name,
-                content=f"Your confirmed name is {name}.",
-            )
+    name = _user_name_from_statement(value)
+    # A bare "My name is …" is ordinary conversation, not an implicit
+    # persistence command.  It becomes a durable profile proposal only when
+    # the person explicitly asks Sandy to remember/save/store it.  This keeps
+    # existing conversational behavior intact while supporting the user-facing
+    # "Please remember: I am …" flow.
+    explicit_name_memory = re.search(
+        r"(?i)\b(?:remember|save|store)\b", value
+    ) is not None
+    if name and explicit_name_memory:
+        return MemoryProposal(
+            family="user_name",
+            value=name,
+            content=f"Your confirmed name is {name}.",
+        )
 
     match = _PROFILE_PATTERN.search(value)
     if match:
@@ -680,6 +819,12 @@ def _family_matches(family: str, content: str) -> bool:
         )
     if family == "user_name":
         return "your confirmed name is" in lowered or "my name is" in lowered
+    if family == "user_birthday":
+        return "your birthday is" in lowered
+    if family == "user_roommate":
+        return "is your roommate" in lowered
+    if family == "user_host_role":
+        return "you are sandy's host" in lowered
     if family in {"user_profile", "user_profession", "user_role"}:
         return "your profession is" in lowered or "your role is" in lowered
     if family == "user_hobbies":

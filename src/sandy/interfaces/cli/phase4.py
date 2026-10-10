@@ -58,6 +58,56 @@ def handle_phase4_request(sandy: Any, text: str) -> str | None:
         if not getattr(sandy.audio.router, "sources", {}) or not getattr(sandy.audio.router, "speech", {}):
             return "No trusted audio capture and speech capability is registered. Sandy will not claim to have heard audio."
         return "A trusted audio capability is registered, but an explicit audio capture request is required."
+    if lowered in {"voice microphones", "list microphones", "list voice microphones"}:
+        devices = getattr(getattr(sandy, "local_voice", None), "device_service", None)
+        if devices is None:
+            return "Local voice is unavailable in this Sandy release profile."
+        try:
+            microphones = devices.microphones()
+            selected = devices.selected_device_id()
+        except Exception as exc:  # Native discovery must fail closed.
+            return f"Microphone discovery is unavailable: {exc}"
+        if not microphones:
+            return "No microphones are available."
+        return "Available microphones:\n" + "\n".join(
+            f"- {index}: {item.display_name or item.device_id}"
+            + (" (selected)" if item.device_id == selected else "")
+            + (" (system default)" if item.preferred or item.properties.get("is_default") else "")
+            for index, item in enumerate(microphones, start=1)
+        )
+    match = re.fullmatch(r"(?:voice\s+)?(?:use|select|change to)\s+microphone\s+(\d+)", lowered)
+    if match:
+        devices = getattr(getattr(sandy, "local_voice", None), "device_service", None)
+        if devices is None:
+            return "Local voice is unavailable in this Sandy release profile."
+        try:
+            microphones = devices.microphones()
+            index = int(match.group(1)) - 1
+            if index < 0 or index >= len(microphones):
+                return "That microphone number is unavailable. Run 'voice microphones' first."
+            selected = devices.select("user-primary", microphones[index].device_id)
+            return f"Selected microphone: {selected.display_name or selected.device_id}. Sandy will keep using it until you change it."
+        except Exception as exc:  # No fallback to a different microphone.
+            return f"Microphone selection failed safely: {exc}"
+    if lowered in {"allow microphone access", "allow sandy microphone access", "request microphone permission"}:
+        if not getattr(sandy.config, "local_voice_enabled", False):
+            return "Local voice is unavailable in this Sandy release profile."
+        decision = sandy.security.authorize("user-primary", "read", "context")
+        if not decision.allowed:
+            return "Microphone permission request was denied by Sandy Security."
+        adapter = getattr(sandy.acquisition, "adapter", None)
+        helper = getattr(adapter, "helper", None)
+        if helper is None:
+            return "The identified macOS microphone helper is unavailable."
+        try:
+            result = helper.request("request_permission", capability="audio.capture")
+        except Exception:
+            return "macOS microphone permission could not be requested safely."
+        if result.status == "granted":
+            return "macOS microphone access is granted. Use 'voice microphones' to review the selected device, then /voice or Control + Option + Space to speak."
+        if result.status in {"denied", "restricted"}:
+            return "macOS microphone access was not granted. Sandy will not record or retry automatically."
+        return "macOS microphone permission is still undetermined; no recording was started."
 
     if lowered in {"files.list", "list files", "show my files"}:
         entries = sandy.files.list("local")

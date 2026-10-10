@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+from pathlib import Path
 
 from src.sandy.agency.actions.agency import AgencyService
 from src.sandy.agency.agents.agents import AgentService
@@ -22,12 +23,17 @@ from src.sandy.cognition.context.spatial import SpatialContextAdapter
 from src.sandy.cognition.context.digital import DigitalContextAdapter, MacOSDigitalProvider
 from src.sandy.cognition.context.visual import VisionProviderRouter, VisualObservationService
 from src.sandy.cognition.context.audio import AudioObservationService, AudioProviderRouter
+from src.sandy.cognition.context.local_voice import LocalVoiceService
 from src.sandy.cognition.context.physical import PhysicalObservationService
 from src.sandy.cognition.context.fusion import FusionService
 from src.sandy.cognition.context.permission_settings import PermissionConfig, PermissionPolicyService
-from src.sandy.cognition.context.device_manager import DeviceInventoryService
+from src.sandy.cognition.context.device_manager import DeviceInventoryService, DevicePreferenceStore
 from src.sandy.cognition.context.acquisition import SensorAcquisitionService
+from src.sandy.cognition.context.devices import PermissionDecision, PermissionPolicy
 from src.sandy.providers.platforms.fake import FakePlatformAdapter
+from src.sandy.providers.platforms.macos import MacOSPlatformAdapter
+from src.sandy.providers.platforms.macos_helper import MacOSHelperClient
+from src.sandy.providers.voice.local import BoundedMacOSMicrophoneSource, LocalChatterboxSpeaker, VoiceDeviceService, WhisperCppSpeechProvider
 from src.sandy.cognition.context.conversation import ConversationStore
 from src.sandy.cognition.context.conversation_service import ConversationService
 from src.sandy.cognition.context.assembly import ContextAssembler, ContextAssemblyLimits
@@ -110,6 +116,7 @@ class SandyKernel:
         digital_provider: MacOSDigitalProvider,
         visual: VisualObservationService,
         audio: AudioObservationService,
+        local_voice: LocalVoiceService,
         physical: PhysicalObservationService,
         fusion: FusionService,
         permission_policy: PermissionPolicyService,
@@ -170,6 +177,7 @@ class SandyKernel:
         self.digital_provider = digital_provider
         self.visual = visual
         self.audio = audio
+        self.local_voice = local_voice
         self.physical = physical
         self.fusion = fusion
         self._started = False
@@ -547,6 +555,7 @@ def create_kernel(
     digital_provider = MacOSDigitalProvider()
     visual = VisualObservationService(VisionProviderRouter(), context_domains)
     audio = AudioObservationService(AudioProviderRouter(), context_domains)
+    local_voice = LocalVoiceService(audio)
     physical = PhysicalObservationService(context_domains)
     fusion = FusionService()
     permission_config = (
@@ -554,15 +563,66 @@ def create_kernel(
         if config.permission_policy_file is not None
         else PermissionConfig()
     )
+    if config.local_voice_enabled:
+        policies = dict(permission_config.policies)
+        # The sole safe automatic allowance is an explicit, local
+        # push-to-talk gesture, bounded to five seconds and one exact device.
+        policies.setdefault(
+            "audio.capture",
+            PermissionPolicy(
+                capability="audio.capture",
+                default_decision=PermissionDecision.ALLOW,
+                deployment_ceiling=PermissionDecision.ALLOW,
+                purpose="explicit local push-to-talk voice turn",
+                # The microphone itself is capped at five seconds by the
+                # source/adapter.  The enclosing session gets a small grace
+                # interval solely to receive and validate the completed WAV;
+                # it does not permit longer recording.
+                duration_seconds=10,
+                policy_version="phase6a-local-voice.v1",
+            ),
+        )
+        permission_config = PermissionConfig(policies=policies)
     permission_policy = PermissionPolicyService(state, security, permission_config)
     simulated_platform = FakePlatformAdapter()
+    platform_adapter = simulated_platform
+    if config.local_voice_enabled:
+        helper_path = config.project_root / "runtime" / "voice" / "SandyVoice.app" / "Contents" / "MacOS" / "SandySensorHelper"
+        if helper_path.is_file():
+            platform_adapter = MacOSPlatformAdapter(
+                artifact_dir=config.data_dir / "voice_artifacts",
+                helper=MacOSHelperClient(str(helper_path), timeout_seconds=10),
+            )
     acquisition = SensorAcquisitionService(
-        simulated_platform,
-        DeviceInventoryService(simulated_platform),
+        platform_adapter,
+        DeviceInventoryService(platform_adapter),
         permission_policy,
         security,
         context_observations,
     )
+    if config.local_voice_enabled and isinstance(platform_adapter, MacOSPlatformAdapter):
+        voice_devices = VoiceDeviceService(
+            acquisition.inventory,
+            DevicePreferenceStore(state, security),
+        )
+        source = BoundedMacOSMicrophoneSource(
+            adapter=platform_adapter,
+            acquisition=acquisition,
+            devices=voice_devices,
+            scope=identity.identity_id,
+        )
+        speech = WhisperCppSpeechProvider(
+            source,
+            executable=Path("/opt/homebrew/bin/whisper-cli"),
+            model_path=config.project_root / "runtime" / "voice" / "models" / "ggml-base.bin",
+        )
+        if speech.available():
+            audio.router.register_source(source)
+            audio.router.register_speech(speech)
+        # Exposed for CLI-only device selection and transparent diagnostics;
+        # it is not a second inventory or permission authority.
+        local_voice.device_service = voice_devices
+        local_voice.speaker = LocalChatterboxSpeaker(project_root=config.project_root)
     context_observations.register_source(
         source_id="filesystem", source_kind="filesystem", scope=identity.identity_id
     )
@@ -665,6 +725,7 @@ def create_kernel(
         digital_provider=digital_provider,
         visual=visual,
         audio=audio,
+        local_voice=local_voice,
         physical=physical,
         fusion=fusion,
         permission_policy=permission_policy,

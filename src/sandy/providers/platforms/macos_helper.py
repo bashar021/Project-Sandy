@@ -158,9 +158,13 @@ class MacOSHelperClient:
         }
         try:
             process = subprocess.Popen(
-                [self.executable], input=json.dumps(message, separators=(",", ":")) + "\n",
-                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                [self.executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True,
             )
-        except OSError as exc:
+            if process.stdin is None:
+                raise MacOSHelperError("macOS helper stdin is unavailable")
+            process.stdin.write(json.dumps(message, separators=(",", ":")) + "\n")
+            process.stdin.close()
+        except (OSError, AttributeError) as exc:
             raise MacOSHelperError("macOS helper operation could not start") from exc
         return HelperOperation(process, request_id, self.protocol_version, cleanup_paths)

@@ -43,6 +43,7 @@ from .spatial import LocationObservation, LocationProvider, LocationProviderStat
 from .digital import DigitalContextAdapter, DigitalError, DigitalFreshness, DigitalLifecycle, DigitalObservation, DigitalProvider, DigitalState, MacOSDigitalProvider
 from .visual import VisualError, VisualFinding, VisualInput, VisualInterpretation, VisualObservation, VisualObservationService, VisionProvider, VisionProviderRouter
 from .audio import AudioArtifact, AudioError, AudioLifecycle, AudioObservationService, AudioProviderRouter, AudioSourceProvider, SpeakerCandidate, SpeechInterpretation, SpeechProvider, TranscriptionObservation
+from .local_voice import LocalVoiceService, LocalVoiceTurn
 from .physical import PhysicalError, PhysicalFreshness, PhysicalObservation, PhysicalObservationProvider, PhysicalObservationService, PhysicalState, PhysicalType
 from .fusion import FusionResult, FusionService
 from .devices import *

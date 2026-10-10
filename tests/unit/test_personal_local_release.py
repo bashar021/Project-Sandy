@@ -24,6 +24,17 @@ def test_personal_local_profile_disables_deferred_capabilities(monkeypatch: pyte
     assert config.background_voice_enabled is False
 
 
+def test_personal_local_voice_profile_enables_only_bounded_microphone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("SANDY_RELEASE_PROFILE", "personal-local-voice-v1")
+    monkeypatch.setenv("SANDY_DATA_DIR", str(tmp_path))
+    config = get_config()
+    assert config.local_voice_enabled is True
+    assert config.microphone_capture_enabled is True
+    assert config.native_sensor_capture_enabled is False
+    assert config.background_voice_enabled is False
+    assert config.external_integrations_enabled is False
+
+
 def test_unknown_release_profile_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SANDY_RELEASE_PROFILE", "enable-everything")
     with pytest.raises(ConfigurationError, match="SANDY_RELEASE_PROFILE"):

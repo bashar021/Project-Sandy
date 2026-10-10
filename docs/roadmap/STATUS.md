@@ -31,7 +31,8 @@ Completion is scoped. No percentage is inferred from document counts or tests.
 
 | Phase | Recorded status | Implemented / recorded | Still pending |
 | --- | --- | --- | --- |
-| [6A — Local voice & sensors](../phases/planned/phase-6a/README.md) | Planned; no phase acceptance | Design and acceptance contracts only. | Microphone path, bounded capture, push-to-talk, transcript trust and live acceptance; coordinate consent with Phase 14. |
+| [6A — Local hybrid voice](../phases/planned/phase-6a/README.md) | Planned; no phase acceptance | Design and acceptance contracts only. | One-device microphone path, bounded push-to-talk, transcription, optional spoken replies and live acceptance; coordinate consent with Phase 14. |
+| [6A2 — Advanced local voice & sensors](../phases/planned/phase-6a2/README.md) | Planned; no phase acceptance | Deferred advanced local voice and sensor scope only. | Wake-word/background voice and local sensor expansion after Phase 6A and applicable consent work. |
 | [7 — Reasoning & planning](../phases/planned/phase-7/README.md) | Planned | Detailed planning documents; earlier foundation reuse does not complete this phase. | Decision, planning and prediction implementation and acceptance. |
 | [8 — Research & creativity](../phases/planned/phase-8/README.md) | Planned | Design and acceptance contracts. | Research, learning and creative workflows. |
 | [9 — Life intelligence](../phases/planned/phase-9/README.md) | Planned | Design and acceptance contracts. | Routine, relationship, household and life-context integration. |

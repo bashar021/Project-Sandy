@@ -110,7 +110,11 @@ class DevicePreferenceStore:
         *,
         expected_revision: int | None = None,
     ) -> DevicePreference:
-        decision = self.security.authorize(actor_principal_id, "change_permission", "permission")
+        # A preferred device is personal configuration, not permission-policy
+        # authority.  It cannot broaden a capture policy or select an
+        # unavailable device, so authenticate it through the existing narrow
+        # configuration resource rather than inventing a Security type.
+        decision = self.security.authorize(actor_principal_id, "update", "configuration")
         if not decision.allowed:
             raise PermissionError("device preference change is not authorized")
         if len(set(device_ids)) != len(device_ids):
@@ -132,8 +136,8 @@ class DevicePreferenceStore:
             "security_policy_changed",
             reason="authenticated device preference updated",
             principal_id=actor_principal_id,
-            operation="change_permission",
-            resource="permission",
+            operation="update",
+            resource="configuration",
             decision="device_preference",
         )
         return DevicePreference(device_type, device_ids, next_revision)

@@ -71,6 +71,11 @@ class SandyConfig:
     # capability classes the kernel exposes.
     release_profile: str = "development"
     native_sensor_capture_enabled: bool = True
+    # Local voice is independently scoped from the broader native-sensor
+    # switch.  A voice-enabled private release must never implicitly enable
+    # screen or location capture.
+    local_voice_enabled: bool = False
+    microphone_capture_enabled: bool = False
     external_integrations_enabled: bool = False
     remote_device_control_enabled: bool = False
     background_voice_enabled: bool = False
@@ -155,9 +160,9 @@ def get_config() -> SandyConfig:
     """
     overrides: dict = {}
     profile = _env_raw("SANDY_RELEASE_PROFILE") or "development"
-    if profile not in {"development", "personal-local-v1"}:
+    if profile not in {"development", "personal-local-v1", "personal-local-voice-v1"}:
         raise ConfigurationError(
-            "SANDY_RELEASE_PROFILE must be development or personal-local-v1",
+            "SANDY_RELEASE_PROFILE must be development, personal-local-v1, or personal-local-voice-v1",
             field="SANDY_RELEASE_PROFILE",
         )
     overrides["release_profile"] = profile
@@ -176,6 +181,21 @@ def get_config() -> SandyConfig:
         # A personal release must not silently share the repository's
         # development database. An explicit SANDY_DATA_DIR remains available
         # for controlled tools; the production launcher uses its own override.
+        overrides["data_dir"] = _default_personal_release_data_dir()
+    elif profile == "personal-local-voice-v1":
+        # This profile is deliberately narrow: it permits only explicit,
+        # bounded push-to-talk microphone acquisition.  It does not widen the
+        # first local release to screen, location, external, remote, or
+        # background-activation capabilities.
+        overrides.update({
+            "environment": "personal-production",
+            "native_sensor_capture_enabled": False,
+            "microphone_capture_enabled": True,
+            "local_voice_enabled": True,
+            "external_integrations_enabled": False,
+            "remote_device_control_enabled": False,
+            "background_voice_enabled": False,
+        })
         overrides["data_dir"] = _default_personal_release_data_dir()
     if (value := _env_raw("SANDY_DATA_DIR")) is not None:
         # Acceptance and recovery runs must be able to select an isolated

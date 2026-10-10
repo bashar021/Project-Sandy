@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import atexit
+import select
+import sys
 
 from src.sandy.core.kernel.kernel import create_kernel
+from src.sandy.cognition.context.audio import AudioError
 from src.sandy.cognition.memory.memory import tokenize
 from src.sandy.interfaces.cli.phase4 import handle_phase4_request
+from src.sandy.cognition.interaction.voice_trust import VoiceInteractionBoundary
 from src.sandy.operations.observability import new_correlation_id
+from src.sandy.providers.voice.shortcut import MacOSGlobalPushToTalk
 
 
 def main() -> None:
@@ -24,14 +29,38 @@ def main() -> None:
 
     print()
     print("Sandy is ready.")
-    print("Commands: /remember <text> | /memories | /search <query> | exit")
+    print("Commands: /remember <text> | /memories | /search <query> | /voice | exit")
+    shortcut = None
+    if sandy.config.local_voice_enabled:
+        candidate = sandy.config.project_root / "runtime" / "voice" / "SandyVoice.app" / "Contents" / "MacOS" / "SandyVoiceShortcut"
+        try:
+            shortcut = MacOSGlobalPushToTalk(candidate)
+            shortcut.start()
+            print("Push-to-talk: Control + Option + Space (max 5 seconds; local microphone only)")
+        except Exception as exc:  # /voice remains usable without a hotkey.
+            shortcut = None
+            print(f"Push-to-talk shortcut unavailable: {exc}")
     print()
 
     session_id = None
 
     while True:
         try:
-            user_input = input("You: ").strip()
+            if shortcut is None or shortcut.stream is None:
+                user_input = input("You: ").strip()
+            else:
+                sys.stdout.write("You: ")
+                sys.stdout.flush()
+                user_input = ""
+                while True:
+                    ready, _, _ = select.select([sys.stdin, shortcut.stream], [], [], 0.25)
+                    if shortcut.stream in ready and shortcut.consume_line():
+                        sys.stdout.write("\n")
+                        user_input = "/voice"
+                        break
+                    if sys.stdin in ready:
+                        user_input = sys.stdin.readline().strip()
+                        break
         except (EOFError, KeyboardInterrupt):
             print("\nGoodbye.")
             break
@@ -42,6 +71,74 @@ def main() -> None:
         if user_input.lower() in {"exit", "quit"}:
             print("Goodbye.")
             break
+
+        if user_input.casefold() in {"/voice", "/push-to-talk"}:
+            # One physical push-to-talk gesture starts a bounded local voice
+            # session.  Each successful spoken answer may accept one further
+            # five-second reply, up to this cap; silence ends it.  This is not
+            # background listening and does not persist beyond the session.
+            for voice_turn in range(12):
+                try:
+                    if voice_turn == 0:
+                        print("Sandy: Listening… speak now (up to 5 seconds).")
+                    else:
+                        print("Sandy: Listening for your reply… (up to 5 seconds; silence ends voice mode).")
+                    turn = sandy.local_voice.push_to_talk(
+                        "macos.local.microphone",
+                        "whisper.cpp.local",
+                        scope=sandy.identity.identity_id,
+                        authenticated_user_gesture=True,
+                        on_stage=lambda stage: print("Sandy: Transcribing locally…") if stage == "transcribing" else None,
+                    )
+                except AudioError as exc:
+                    if voice_turn and "no usable transcript" in str(exc):
+                        print("Sandy: No further speech detected. Voice mode ended.")
+                    else:
+                        print(f"Sandy: Voice input failed safely: {exc}")
+                    break
+                except Exception as exc:  # Never claim that audio was captured.
+                    print(f"Sandy: Voice input failed safely: {exc}")
+                    break
+
+                ingress = VoiceInteractionBoundary().ingest(turn.transcript)
+                if not ingress.trusted_for_intent:
+                    print("Sandy: Voice input remained untrusted and was not used as an instruction.")
+                    break
+                transcript = turn.transcript.text.strip()
+                # A voice transcript may request ordinary work, but cannot be
+                # the exact confirmation for a pending mutation or approval.
+                if transcript.casefold() in {"yes", "yes save it", "confirm", "approve", "approve it"}:
+                    print("Sandy: Voice input cannot confirm an approval. Please type the exact confirmation in the CLI.")
+                    break
+                print(f"You (voice): {transcript}")
+                result = sandy.interaction.handle_text(
+                    transcript,
+                    session_id=session_id,
+                    create_session=session_id is None,
+                    create_conversation=True,
+                )
+                session_id = result.session_id
+                if result.status == "responded":
+                    print(f"Sandy: {result.rendered_text}")
+                    speaker = getattr(sandy.local_voice, "speaker", None)
+                    if speaker is not None:
+                        try:
+                            speaker.speak(result.rendered_text)
+                        except Exception as exc:  # Text response remains valid.
+                            print(f"Sandy: Spoken reply unavailable: {exc}")
+                            break
+                    else:
+                        # A follow-up capture is meaningful only after a
+                        # spoken answer, never after text-only output.
+                        break
+                else:
+                    print(f"Sandy: [interaction {result.status}]")
+                    if result.error:
+                        print(f"Error: {result.error}")
+                    break
+            else:
+                print("Sandy: Voice mode reached its 12-turn limit. Press Control + Option + Space to continue.")
+            continue
 
         if user_input.startswith("/remember "):
             content = user_input[len("/remember "):].strip()
@@ -131,6 +228,8 @@ def main() -> None:
         except Exception as exc:
             print(f"Sandy: [error] {exc}")
 
+    if shortcut is not None:
+        shortcut.stop()
     sandy.shutdown()
     print("Sandy shutdown: clean")
 

@@ -1,17 +1,17 @@
-# Phase 6A — Local Voice and Sensor Capability Foundation
+# Phase 6A — Local Hybrid Voice
 
 **Status:** Planned — implementation not started  
 **Phase position:** Immediately after Phase 6 and before the later intelligence
 phases  
-**Primary output:** A safe, bounded local voice and microphone capability that
-extends Sandy without creating a new authority system.
+**Primary output:** A safe, bounded, single-device voice conversation path
+that extends Sandy without creating a new authority system.
 
 ## Purpose
 
 Phase 6A adds practical local voice interaction to Sandy's completed core. It
 establishes the first real microphone-provider path, explicit local device
-selection, bounded capture, push-to-talk interaction, speech-ingress trust, and
-audio provenance.
+selection, bounded push-to-talk capture, speech-ingress trust, audio
+provenance, and optional spoken replies.
 
 It is intentionally local. The complete cross-device and remote-capability
 architecture belongs to Phase 13.
@@ -32,19 +32,17 @@ architecture belongs to Phase 13.
 - Transcript confidence, timestamps, and provenance.
 - Ambient and overheard speech isolation.
 - Device-scoped local source metadata.
-- Future-compatible interaction-mode contracts.
+- Optional text-to-speech response output through a bounded provider boundary.
+- Shared conversation continuity: typed and voice turns use the existing
+  conversation service when the user selects the same conversation.
 
 ## What Phase 6A does not add
 
 Phase 6A does not implement:
 
-- remote device pairing;
-- device-to-device transport;
-- remote microphone control;
-- internet relay;
-- complete distributed device registry;
-- automatic authority migration;
-- unrestricted background listening;
+- remote device pairing, transport, or microphone control (Phase 13);
+- wake-word, always-listening, or background voice activation (Phase 6A2);
+- screen, camera, location, or other local-sensor expansion (Phase 6A2);
 - independent voice authorization;
 - automatic external Agency actions from speech;
 - silent microphone substitution;
@@ -67,7 +65,7 @@ store, voice authorization system, or recovery engine.
 ## Local interaction flow
 
 ```text
-Push-to-talk or typed request
+Typed turn or explicit push-to-talk
         ↓
 Local audio provider
         ↓
@@ -84,8 +82,9 @@ Security and Agency policy
 Answer, clarification, proposal, or safe refusal
 ```
 
-Wake-word interaction may be added only where the operating system and selected
-provider support it without bypassing background-execution or privacy controls.
+Text-to-speech is optional: unavailable output must leave the validated text
+response intact. Phase 6A never starts background listening or wake-word
+processing.
 
 ## Safety behavior
 
@@ -114,6 +113,7 @@ Phase 6A must demonstrate:
 8. Existing Security and Agency boundary preservation.
 9. No unauthorized action from voice.
 10. Full regression and Stage F non-regression.
+11. Optional spoken-response failure leaves typed interaction available.
 
 Real microphone acceptance requires separate owner authorization identifying the
 microphone, duration, data handling, OS permission, and deletion policy.

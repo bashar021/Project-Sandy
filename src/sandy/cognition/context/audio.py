@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Callable, Protocol
 from uuid import uuid4
 
 from .domains import ContextDomain, ContextDomainService, DomainObservation
@@ -133,7 +133,14 @@ class AudioObservationService:
         )
         return observation
 
-    def capture_and_transcribe(self, source_id: str, speech_provider_id: str, *, scope: str) -> TranscriptionObservation:
+    def capture_and_transcribe(
+        self,
+        source_id: str,
+        speech_provider_id: str,
+        *,
+        scope: str,
+        on_stage: Callable[[str], None] | None = None,
+    ) -> TranscriptionObservation:
         source = self.router.sources.get(source_id)
         speech = self.router.speech.get(speech_provider_id)
         if source is None or speech is None:
@@ -141,5 +148,16 @@ class AudioObservationService:
         lifecycle = source.lifecycle()
         if lifecycle != AudioLifecycle.AVAILABLE:
             raise AudioError(f"audio source unavailable: {lifecycle.value}")
-        observation = speech.transcribe(source.capture())
-        return self.accept(observation, scope=scope)
+        artifact = source.capture()
+        try:
+            if on_stage is not None:
+                on_stage("transcribing")
+            observation = speech.transcribe(artifact)
+            return self.accept(observation, scope=scope)
+        finally:
+            # Bounded live-audio artifacts are transient by default.  Other
+            # providers need not expose cleanup(), so keep the protocol
+            # backwards compatible while honoring it where it exists.
+            cleanup = getattr(source, "cleanup", None)
+            if callable(cleanup):
+                cleanup(artifact)

@@ -1,4 +1,4 @@
-# Phase 6A — Local Voice and Sensor Architecture
+# Phase 6A — Local Hybrid Voice Architecture
 
 ## Architectural boundary
 
@@ -74,7 +74,7 @@ connection does not prove that native capture stopped.
 ## Voice interaction modes
 
 Phase 6A supports explicit push-to-talk first. It defines a compatible mode
-contract for future wake-word support:
+contract retained for Phase 6A2 wake-word work:
 
 ```text
 PUSH_TO_TALK
@@ -83,7 +83,7 @@ HANDS_FREE_FUTURE
 HARDWARE_CONTROL_FUTURE
 ```
 
-OS background execution and sensor restrictions are never bypassed. Wake-word
+OS background execution and sensor restrictions are never bypassed. Phase 6A2 wake-word
 support remains a future mode unless the selected platform provides a compliant
 implementation.
 

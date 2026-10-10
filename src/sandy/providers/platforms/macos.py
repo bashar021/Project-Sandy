@@ -47,6 +47,9 @@ class MacOSPlatformAdapter(PlatformAdapter):
     """Native macOS adapter with no fallback to another device or platform."""
 
     platform_id = "macos-platform"
+    # Phase 6A's first live-acceptance envelope. Longer or background capture
+    # needs a later, separately approved product decision.
+    max_local_voice_capture_seconds = 5
 
     def __init__(
         self,
@@ -61,6 +64,7 @@ class MacOSPlatformAdapter(PlatformAdapter):
         self.sessions: dict[str, CaptureSession] = {}
         self._native_capture_active: set[str] = set()
         self._operations: dict[str, HelperOperation] = {}
+        self._completed_operations: dict[str, HelperResponse] = {}
         self._screen_provider = MacOSScreenProvider()
 
     @staticmethod
@@ -113,7 +117,11 @@ class MacOSPlatformAdapter(PlatformAdapter):
             provider_id=self.platform_id,
             capabilities=tuple(str(value) for value in item.get("capabilities", ())),
             display_name=str(item.get("name", "")).strip() or None,
-            properties={"native_helper": True},
+            properties={
+                "native_helper": True,
+                "is_default": bool(item.get("is_default", False)),
+            },
+            preferred=bool(item.get("is_default", False)),
         )
 
     def _discover_displays(self) -> AdapterResult:
@@ -301,9 +309,15 @@ class MacOSPlatformAdapter(PlatformAdapter):
         session = self.sessions.get(session_id)
         if session is None or session.state != CaptureSessionState.ACTIVE:
             raise MacOSHelperError("macOS microphone session is not active")
+        if session.capability != "audio.capture" or len(session.device_ids) != 1:
+            raise MacOSHelperError("Phase 6A requires one explicitly bound microphone")
+        if not 1 <= duration_seconds <= self.max_local_voice_capture_seconds:
+            raise MacOSHelperError("Phase 6A microphone capture must be between 1 and 5 seconds")
         if self.helper is None:
             raise MacOSHelperError("macOS native helper is not configured")
-        descriptor, artifact_path = tempfile.mkstemp(prefix="sandy-audio-", suffix=".caf", dir="/tmp")
+        # whisper.cpp accepts WAV but not CAF.  The helper writes the selected
+        # device's PCM stream to this short-lived, private temporary artifact.
+        descriptor, artifact_path = tempfile.mkstemp(prefix="sandy-audio-", suffix=".wav", dir="/tmp")
         os.close(descriptor)
         os.unlink(artifact_path)
         operation = self.helper.start_operation(
@@ -315,6 +329,49 @@ class MacOSPlatformAdapter(PlatformAdapter):
         )
         self._operations[session_id] = operation
         return operation
+
+    def poll_session(self, session_id: str, *, now: datetime | None = None) -> AdapterResult:
+        """Reconcile expiry and an active helper without claiming termination."""
+        session = self.sessions.get(session_id)
+        if session is None:
+            return AdapterResult(AdapterResultStatus.INVALID, "unknown macOS capture session")
+        if session.state != CaptureSessionState.ACTIVE:
+            return AdapterResult(AdapterResultStatus.OK, "macOS capture session is terminal", session=session)
+        current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        if current >= datetime.fromisoformat(session.expires_at):
+            stopped = self.stop_capture(session_id, reason="session expired")
+            if stopped.status != AdapterResultStatus.OK:
+                return stopped
+            expired = replace(stopped.session, state=CaptureSessionState.EXPIRED)
+            self.sessions[session_id] = expired
+            return AdapterResult(AdapterResultStatus.OK, "macOS capture session expired", session=expired)
+        operation = self._operations.get(session_id)
+        if operation is None:
+            return AdapterResult(AdapterResultStatus.OK, "macOS capture session active", session=session)
+        try:
+            result = operation.poll()
+        except MacOSHelperError:
+            failed = replace(session, state=CaptureSessionState.FAILED, termination_reason="native helper failed")
+            self.sessions[session_id] = failed
+            return AdapterResult(AdapterResultStatus.FAILED, "native helper failed", session=failed)
+        if result is None:
+            return AdapterResult(AdapterResultStatus.OK, "macOS capture session active", session=session)
+        self._operations.pop(session_id, None)
+        if result.status != "ok":
+            failed = replace(session, state=CaptureSessionState.FAILED, termination_reason="native audio capture failed")
+            self.sessions[session_id] = failed
+            return AdapterResult(AdapterResultStatus.FAILED, "native audio capture failed", session=failed)
+        completed = replace(session, state=CaptureSessionState.STOPPED, termination_reason="native capture completed")
+        self.sessions[session_id] = completed
+        self._native_capture_active.discard(session_id)
+        # The typed result itself remains available only to the caller that
+        # owns this adapter/session.  It is not persisted as sensor history.
+        self._completed_operations[session_id] = result
+        return AdapterResult(AdapterResultStatus.OK, "native audio capture completed", session=completed)
+
+    def completed_operation(self, session_id: str) -> HelperResponse | None:
+        """Consume the native result for a successfully completed session."""
+        return self._completed_operations.pop(session_id, None)
 
     def acquire_location(self, session_id: str, *, timeout_seconds: int = 10) -> HelperOperation:
         session = self.sessions.get(session_id)

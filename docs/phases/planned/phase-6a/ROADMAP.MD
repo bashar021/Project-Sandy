@@ -1,4 +1,4 @@
-# Phase 6A — Local Voice and Sensor Capability Foundation
+# Phase 6A — Local Hybrid Voice
 
 **Status:** Planned — documentation only; no runtime implementation authorized
 
@@ -14,14 +14,13 @@ authority migration, or a complete multi-device registry.
 
 ## Purpose
 
-Phase 6A adds practical local voice and sensor capability to the completed
-Sandy foundation without prematurely implementing the full distributed-device
-architecture.
+Phase 6A adds a practical single-device hybrid voice capability to the
+completed Sandy foundation without prematurely implementing advanced local
+sensing or the distributed-device architecture.
 
 It establishes a real local microphone path, bounded capture, push-to-talk,
-speech ingress, transcript trust, and local provenance. It creates compatible
-device-aware metadata so the future multi-device workstream can extend it
-without replacing Sandy's authorities.
+speech ingress, transcript trust, optional text-to-speech, and local
+provenance. Typed and voice turns use the same existing conversation service.
 
 ## Required scope
 
@@ -35,8 +34,6 @@ without replacing Sandy's authorities.
 8. Existing Phase 6 intent routing and Security/Agency authorization.
 9. Optional text-to-speech response boundary, if runtime support is available.
 10. Minimal device-scoped source and provenance metadata.
-11. Hybrid interaction-mode contract for future wake-word support.
-12. Reuse of Phase 4 audio and visual observation contracts.
 
 ## Explicit exclusions
 
@@ -44,11 +41,12 @@ without replacing Sandy's authorities.
 - Internet relay or distributed transport.
 - Automatic authority migration.
 - Independent voice authorization.
-- Unrestricted background listening.
+- Wake-word, always-listening, and unrestricted background listening (Phase 6A2).
 - Permanent raw-audio retention.
 - Silent microphone substitution.
 - Live external Agency actions created by speech.
 - Windows, Linux, iOS, Android, and smartwatch live providers unless separately scheduled.
+- Local non-audio sensors and advanced voice behavior (Phase 6A2).
 
 ## Stages
 
@@ -83,10 +81,12 @@ Route voice requests through existing Phase 5 interaction and Phase 6 action
 ingress. Read-only requests may answer immediately when supported. Sensitive
 requests require the existing authorization and approval lifecycle.
 
-### Stage 6 — Local recovery and operational acceptance
+### Stage 6 — Spoken response and local acceptance
 
-Test restart, permission revocation, provider failure, cancellation races,
-cleanup, privacy-safe diagnostics, and compatibility with Stage F Gates 1–5.
+Add optional text-to-speech through a provider boundary, preserve a typed
+response when it fails, then test restart, permission revocation, provider
+failure, cancellation races, cleanup, privacy-safe diagnostics, and
+compatibility with Stage F Gates 1–5.
 
 ## Reusable ownership
 

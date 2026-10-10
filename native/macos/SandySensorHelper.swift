@@ -63,8 +63,15 @@ func discover(_ capability: String) -> ([String], [[String: Any]]) {
     }
     if capability.hasPrefix("audio.") || capability.hasPrefix("microphone.") {
         let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified)
+        let defaultID = AVCaptureDevice.default(for: .audio)?.uniqueID
         let devices = discovery.devices.map { device in
-            ["device_id": "microphone-\(device.uniqueID)", "device_type": "microphone", "capabilities": ["audio.capture"], "name": device.localizedName] as [String: Any]
+            [
+                "device_id": "microphone-\(device.uniqueID)",
+                "device_type": "microphone",
+                "capabilities": ["audio.capture"],
+                "name": device.localizedName,
+                "is_default": device.uniqueID == defaultID,
+            ] as [String: Any]
         }
         return (devices.map { $0["device_id"] as! String }, devices)
     }
@@ -175,6 +182,27 @@ func boundedLocation(seconds: Int) -> [String: Any] {
     ]
 }
 
+func requestPermission(_ capability: String, timeout: TimeInterval = 30) -> String {
+    // This operation is called only by an explicit Sandy UI/CLI consent path.
+    // It never starts a capture, and it is intentionally unavailable through
+    // model text, provider data, or a background operation.
+    if capability.hasPrefix("audio.") || capability.hasPrefix("microphone.") {
+        let current = AVCaptureDevice.authorizationStatus(for: .audio)
+        if current == .authorized || current == .denied || current == .restricted {
+            return osStatus(capability)
+        }
+        let semaphore = DispatchSemaphore(value: 0)
+        AVCaptureDevice.requestAccess(for: .audio) { _ in semaphore.signal() }
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            if semaphore.wait(timeout: .now()) == .success { break }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        return osStatus(capability)
+    }
+    return "unsupported"
+}
+
 func handle(_ object: [String: Any]) {
     guard let requestID = string(object["request_id"]),
           object["version"] as? Int == protocolVersion,
@@ -197,9 +225,7 @@ func handle(_ object: [String: Any]) {
         return
     }
     if operation == "request_permission" {
-        // Permission prompts are never triggered implicitly. A future explicit
-        // user-approved flow may call the public framework request API.
-        response(requestID, "pending", ["reason": "permission request requires explicit user flow"])
+        response(requestID, requestPermission(capability), ["permission_state": osStatus(capability)])
         return
     }
     if operation == "start" {

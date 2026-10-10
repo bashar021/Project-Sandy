@@ -5,7 +5,7 @@
 **Project:** Sandy
 **Master feature source:** `docs/requirements/catalogue/features.md`
 **Feature count:** 6,255 numbered capability statements across 43 capability families
-**Roadmap:** Phases 1–14 plus Phase 6A; phase numbers identify scope, while
+**Roadmap:** Phases 1–14 plus Phases 6A and 6A2; phase numbers identify scope, while
 dependencies determine execution order. Current status: [STATUS.md](STATUS.md).
 **Current date:** 2026-10-07
 **Code changed by this document:** None
@@ -62,7 +62,8 @@ does not mean every product capability that depends on it is complete.
 | 4 — Context & Perception | **Implementation partial; final live acceptance deferred** | `docs/phases/partial/phase-4/EXIT.MD` and deferred register |
 | 5 — Interaction & Communication | **Repository implementation complete; live/provider acceptance pending** | `docs/phases/partial/phase-5/ACCEPTANCE_FINAL.MD` |
 | 6 — Agency & Action | **Stage F local operational acceptance closed; external limitations preserved** | `docs/phases/accepted-local/phase-6/EXIT.MD` |
-| 6A — Local Voice & Sensor Foundation | **Planned — documentation only** | `docs/phases/planned/phase-6a/` |
+| 6A — Local Hybrid Voice | **Planned — documentation only** | `docs/phases/planned/phase-6a/` |
+| 6A2 — Advanced Local Voice & Sensors | **Planned — documentation only** | `docs/phases/planned/phase-6a2/` |
 | 13 — Multi-Device Sandy & Remote Capability Orchestration | **Planned — dedicated future phase** | `docs/phases/planned/phase-13/` |
 | 7 — Reasoning, Decision & Planning | Planned | This roadmap |
 | 8 — Research, Learning & Creativity | Planned | This roadmap |
@@ -83,7 +84,8 @@ Phase 1 Core
       → Phase 4 Current Context / Perception
       → Phase 5 Communication / Interface
           → Phase 6 Authorized Action / Autonomy
-            → Phase 6A Local Voice / Sensor Foundation
+            → Phase 6A Local Hybrid Voice
+              → Phase 6A2 Advanced Local Voice / Sensors
                 → Phase 7 Decisions / Planning / Prediction
               → Phase 8 Research / Learning / Creativity
                 → Phase 9 Life Intelligence
@@ -115,7 +117,8 @@ phases; they are accepted only when all required supporting systems pass.
 | Current time, activity, location, meetings, devices, environment | 4 | 3, 5, 6, 9 | Planned. |
 | Screen, image, document, audio, speech, multimodal perception | 4 | 5, 6, 8, 9 | Planned; fixture-first and provider-aware. |
 | Natural chat, voice, messaging, tone, personality, meeting interface | 5 | 2, 3, 4, 6A, 9 | Phase 5 local interaction scope; voice foundation continues in 6A. |
-| Local microphone capture, push-to-talk, speech ingress, local audio provenance | 6A | 4, 5, 6, MD | New bounded local foundation; remote control is excluded. |
+| Local microphone capture, push-to-talk, speech ingress, spoken response, local audio provenance | 6A | 4, 5, 6, MD | Bounded one-device hybrid voice; remote control is excluded. |
+| Wake-word/background voice and advanced local sensors | 6A2 | 6A, 14 | Deferred advanced local scope; remote devices remain Phase 13. |
 | Device identity, pairing, transport, remote capability orchestration | 13 | 4, 5, 6, 6A, 7–12 | Deferred dedicated phase; not part of 6A. |
 | Search, research retrieval, source analysis, synthesis | 8 | 3, 4, 5, 7 | Planned; basic retrieval is not full research. |
 | External actions, workflows, approvals, autonomy, verification | 6 | 4, 5, 7, 9, 10 | Planned; Phase 3 Agency is the safety foundation only. |

@@ -417,6 +417,7 @@ class SecurityService:
             ("read", "session"),
             ("create", "session"),
             ("read", "interface"),
+            ("update", "configuration"),
             ("create", "agent"),
         ]
         for operation, resource in user_ops:

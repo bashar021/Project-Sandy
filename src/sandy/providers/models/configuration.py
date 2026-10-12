@@ -15,7 +15,7 @@ from .errors import ModelConfigurationError
 if TYPE_CHECKING:
     from src.sandy.core.configuration.config import SandyConfig
 
-SUPPORTED_PROVIDERS = frozenset({"mock", "failing", "gemini", "ollama"})
+SUPPORTED_PROVIDERS = frozenset({"mock", "failing", "gemini", "groq"})
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ class ModelProviderConfig:
     max_tokens: int = 1024
     timeout_seconds: float = 30.0
     max_retries: int = 0
-    ollama_base_url: str = "http://127.0.0.1:11434"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
 
     def normalized_provider(self) -> str:
         return self.provider.strip().lower()
@@ -46,14 +46,13 @@ class ModelProviderConfig:
             raise ModelConfigurationError("MODEL_MAX_RETRIES must be >= 0")
         if self.max_tokens <= 0:
             raise ModelConfigurationError("MODEL_MAX_TOKENS must be > 0")
-        if provider == "ollama" and not (self.model_name or "").strip():
-            raise ModelConfigurationError(
-                "MODEL_NAME is required when MODEL_PROVIDER=ollama "
-                "(example: gemma3:1b)"
-            )
         if provider == "gemini" and not (self.model_name or "").strip():
             raise ModelConfigurationError(
                 "MODEL_NAME is required when MODEL_PROVIDER=gemini"
+            )
+        if provider == "groq" and not (self.model_name or "").strip():
+            raise ModelConfigurationError(
+                "MODEL_NAME is required when MODEL_PROVIDER=groq"
             )
 
 
@@ -70,7 +69,7 @@ def model_provider_config_from_sandy(config: SandyConfig) -> ModelProviderConfig
         max_tokens=config.model_max_tokens,
         timeout_seconds=config.model_timeout,
         max_retries=config.model_max_retries,
-        ollama_base_url=config.ollama_base_url,
+        groq_base_url=config.groq_base_url,
     )
     cfg.validate()
     return cfg
@@ -84,7 +83,7 @@ def load_model_provider_config(
     max_tokens: int | None = None,
     timeout_seconds: float | None = None,
     max_retries: int | None = None,
-    ollama_base_url: str | None = None,
+    groq_base_url: str | None = None,
     sandy_config: SandyConfig | None = None,
 ) -> ModelProviderConfig:
     """
@@ -109,10 +108,8 @@ def load_model_provider_config(
         max_retries=(
             max_retries if max_retries is not None else base.model_max_retries
         ),
-        ollama_base_url=(
-            ollama_base_url
-            if ollama_base_url is not None
-            else base.ollama_base_url
+        groq_base_url=(
+            groq_base_url if groq_base_url is not None else base.groq_base_url
         ),
     )
     cfg.validate()
@@ -125,3 +122,13 @@ def gemini_api_key_from_env() -> str | None:
     if value is None or not str(value).strip():
         return None
     return str(value).strip()
+
+
+def groq_api_key_from_env() -> str | None:
+    """Read the Groq API key from env; accept GRQ_API_KEY as a typo alias."""
+    import os
+    for name in ("GROQ_API_KEY", "GRQ_API_KEY"):
+        value = os.environ.get(name)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return None

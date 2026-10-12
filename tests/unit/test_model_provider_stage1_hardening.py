@@ -33,7 +33,6 @@ from src.sandy.providers.models import (
     ModelStatus,
     ModelTimeoutError,
     MockModel,
-    OllamaAdapter,
     create_model_provider,
     load_model_provider_config,
     model_provider_config_from_sandy,
@@ -53,17 +52,16 @@ from src.sandy.providers.models.sanitization import (
 
 def test_sandy_config_is_authority_for_model_provider_config():
     sandy = SandyConfig(
-        model_provider="ollama",
-        model_name="gemma3:1b",
+        model_provider="groq",
+        model_name="llama-3.3-70b-versatile",
         model_temperature=0.2,
         model_max_tokens=256,
         model_timeout=12.5,
         model_max_retries=2,
-        ollama_base_url="http://127.0.0.1:11434",
     )
     cfg = model_provider_config_from_sandy(sandy)
-    assert cfg.provider == "ollama"
-    assert cfg.model_name == "gemma3:1b"
+    assert cfg.provider == "groq"
+    assert cfg.model_name == "llama-3.3-70b-versatile"
     assert cfg.temperature == 0.2
     assert cfg.max_tokens == 256
     assert cfg.timeout_seconds == 12.5
@@ -261,12 +259,6 @@ def test_gemini_rejects_empty_messages():
         GeminiAdapter(cfg, api_key="x", generate_fn=lambda c, o: {"text": "x"}).generate(
             []
         )
-
-
-def test_ollama_rejects_empty_messages():
-    cfg = ModelProviderConfig(provider="ollama", model_name="gemma3:1b")
-    with pytest.raises(ModelInvalidResponseError):
-        OllamaAdapter(cfg, http_post=lambda u, p, t: {}).generate([])
 
 
 # ---------------------------------------------------------------------------
@@ -467,7 +459,7 @@ def test_conversation_continuity_success_failure_timeout_invalid(conversation_st
 # ---------------------------------------------------------------------------
 
 
-def test_kernel_wires_mock_failing_ollama_from_sandy_config(tmp_path: Path):
+def test_kernel_wires_mock_and_failing_models_from_sandy_config(tmp_path: Path):
     data = tmp_path / "data"
     data.mkdir()
 
@@ -480,17 +472,6 @@ def test_kernel_wires_mock_failing_ollama_from_sandy_config(tmp_path: Path):
         SandyConfig(data_dir=data / "fail", model_provider="failing")
     )
     assert isinstance(fail_kernel.conversation.model, FailingModel)
-
-    ollama_kernel = create_kernel(
-        SandyConfig(
-            data_dir=data / "ollama",
-            model_provider="ollama",
-            model_name="gemma3:1b",
-        )
-    )
-    assert isinstance(ollama_kernel.conversation.model, OllamaAdapter)
-    assert ollama_kernel.conversation.model.model_name == "gemma3:1b"
-
 
 def test_kernel_wires_gemini_with_injected_factory_path(tmp_path: Path, monkeypatch):
     # Deterministic: create provider via factory with fake generate, not live API.

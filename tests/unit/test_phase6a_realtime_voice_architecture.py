@@ -9,7 +9,6 @@ from src.sandy.cognition.interaction.speech_authorization import (
 from src.sandy.cognition.orchestration.orchestrator import IntelligenceOrchestrator
 from src.sandy.providers.models.messages import ModelMessage, ModelRole
 from src.sandy.providers.models.responses import ModelResponse
-from src.sandy.providers.models.streaming import ModelStreamEvent
 from src.sandy.providers.voice.authorized_fragments import AcousticFragmentBuilder
 from src.sandy.providers.voice.continuity import SpeechContinuityController, SpeechContinuityState
 from src.sandy.providers.voice.kokoro_onnx import LocalKokoroSpeaker
@@ -141,24 +140,16 @@ def test_kokoro_stream_response_has_project_root_for_pcm_player(tmp_path, monkey
     assert calls == [tmp_path]
 
 
-class _StreamingModel:
+class _CompleteResponseModel:
     provider_name = "fake-stream"
     model_name = "fake-stream-model"
 
     def generate(self, messages, interaction_context=None):
         return ModelResponse(content="fallback", provider=self.provider_name, model=self.model_name)
 
-    def generate_stream(self, messages, interaction_context=None):
-        yield ModelStreamEvent("request-1", 1, "safe ", False)
-        yield ModelStreamEvent("request-1", 2, "answer", False)
-        yield ModelStreamEvent("request-1", 3, "", True, {"done_reason": "stop"})
-
-
-def test_orchestrator_reconstructs_stream_before_any_final_pipeline(monkeypatch) -> None:
-    monkeypatch.setenv("SANDY_OLLAMA_STREAMING", "1")
-    result = IntelligenceOrchestrator(_StreamingModel())._generate_model(
+def test_orchestrator_uses_complete_active_provider_response() -> None:
+    result = IntelligenceOrchestrator(_CompleteResponseModel())._generate_model(
         [ModelMessage(ModelRole.USER, "hello")], interaction_context=None,
     )
-    assert result.content == "safe answer"
-    assert result.metadata["streaming_transport"] is True
-    assert result.finish_reason == "stop"
+    assert result.content == "fallback"
+    assert "streaming_transport" not in result.metadata

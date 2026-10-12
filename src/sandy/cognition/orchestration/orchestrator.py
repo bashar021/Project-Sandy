@@ -23,7 +23,6 @@ or execute Agency. Provider SDKs stay out of this module.
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING, Any
 
 from src.sandy.providers.models import (
@@ -300,38 +299,8 @@ class IntelligenceOrchestrator:
         *,
         interaction_context: "InteractionContext | None",
     ) -> ModelResponse:
-        """Return one complete model result, optionally reconstructed from deltas.
-
-        The environment flag activates transport only.  It does not expose a
-        partial response to a caller and cannot bypass normalisation, final
-        validation, or ConversationService's single-message persistence.
-        """
-        stream = getattr(self._model, "generate_stream", None)
-        if os.environ.get("SANDY_OLLAMA_STREAMING", "").strip() != "1" or not callable(stream):
-            return self._model.generate(messages, interaction_context=interaction_context)
-
-        events = tuple(stream(messages, interaction_context=interaction_context))
-        terminal = next((event for event in events if event.done), None)
-        if terminal is None:
-            raise ModelError("Streaming provider returned no terminal event")
-        content = "".join(event.delta for event in events if not event.done)
-        provider = str(getattr(self._model, "provider_name", "unknown"))
-        model = str(getattr(self._model, "model_name", "unknown"))
-        return ModelResponse(
-            content=content,
-            provider=provider,
-            model=model,
-            finish_reason=(
-                str(terminal.terminal_metadata["done_reason"])
-                if terminal.terminal_metadata.get("done_reason") is not None
-                else None
-            ),
-            metadata={
-                "streaming_transport": True,
-                "stream_event_count": len(events),
-                "stream_terminal_metadata": dict(terminal.terminal_metadata),
-            },
-        )
+        """Return one complete model result through the active provider."""
+        return self._model.generate(messages, interaction_context=interaction_context)
 
     def _pipeline_labels(self) -> tuple[str, str]:
         if self._assembler is not None:

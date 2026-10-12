@@ -41,9 +41,9 @@ class EmptyContentModel:
 
 
 class RaisingEmptyModel:
-    """Mirrors Ollama empty-content failure (raises ModelInvalidResponseError)."""
+    """Mirrors provider empty-content failure (raises ModelInvalidResponseError)."""
 
-    provider_name = "ollama"
+    provider_name = "fake-provider"
     model_name = "empty-raiser"
 
     def generate(
@@ -52,7 +52,7 @@ class RaisingEmptyModel:
         interaction_context: Any = None,
     ) -> ModelResponse:
         raise ModelInvalidResponseError(
-            "Ollama returned empty content", provider="ollama"
+            "Provider returned empty content", provider="fake-provider"
         )
 
 

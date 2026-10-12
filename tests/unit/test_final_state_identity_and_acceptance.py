@@ -266,52 +266,6 @@ def test_ordinary_chat_does_not_auto_write_memory(kernel):
 
 
 @pytest.mark.skipif(
-    os.environ.get("SANDY_LIVE_MODEL_TESTS") != "1",
-    reason="Live provider tests require SANDY_LIVE_MODEL_TESTS=1",
-)
-def test_live_ollama_who_are_you_identifies_as_sandy(tmp_path):
-    from src.sandy.providers.models import create_model_provider
-    from src.sandy.providers.models.configuration import ModelProviderConfig
-
-    data = tmp_path / "ollama-data"
-    data.mkdir()
-    model_name = os.environ.get("OLLAMA_MODEL_NAME") or os.environ.get(
-        "MODEL_NAME"
-    ) or "gemma3:1b"
-    if "gemini" in model_name.lower():
-        model_name = "gemma3:1b"
-    cfg = SandyConfig(
-        data_dir=data,
-        model_provider="ollama",
-        model_name=model_name,
-        ollama_base_url=os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
-        model_timeout=60.0,
-    )
-    try:
-        model = create_model_provider(
-            ModelProviderConfig(
-                provider="ollama",
-                model_name=model_name,
-                ollama_base_url=cfg.ollama_base_url,
-                timeout_seconds=60.0,
-            )
-        )
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"Ollama unavailable: {exc}")
-
-    k = create_kernel(config=cfg, model=model)
-    k.start()
-    conv = k.conversation.create_conversation()
-    turn = k.conversation.send_message(conv.conversation_id, "Who are you?")
-    text = (turn.assistant_message.content if turn.assistant_message else "").lower()
-    assert "sandy" in text
-    # Provider model name must not be the primary identity claim.
-    assert "i am gemma" not in text
-    assert not text.strip().startswith("i'm gemma")
-    k.shutdown()
-
-
-@pytest.mark.skipif(
     os.environ.get("SANDY_LIVE_MODEL_TESTS") != "1"
     or not os.environ.get("GEMINI_API_KEY"),
     reason="Live Gemini requires SANDY_LIVE_MODEL_TESTS=1 and GEMINI_API_KEY",

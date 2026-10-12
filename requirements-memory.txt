@@ -1,0 +1,3 @@
+# Optional derived-memory integration. SQLite remains Sandy's authority.
+google-genai>=1.0.0
+mem0ai>=0.1.0

@@ -7,6 +7,7 @@ from typing import Any
 from .configuration import (
     ModelProviderConfig,
     gemini_api_key_from_env,
+    groq_api_key_from_env,
     load_model_provider_config,
 )
 from .errors import ModelAuthenticationError, ModelConfigurationError
@@ -15,7 +16,7 @@ from .interface import ModelInterface
 from .mock import MockModel
 from .observability import ModelCallRecorder
 from .providers.gemini import GeminiAdapter
-from .providers.ollama import OllamaAdapter
+from .providers.groq import GroqAdapter
 
 
 def create_model_provider(
@@ -23,7 +24,6 @@ def create_model_provider(
     *,
     recorder: ModelCallRecorder | None = None,
     gemini_generate_fn: Any | None = None,
-    ollama_http_post: Any | None = None,
     api_key: str | None = None,
 ) -> ModelInterface:
     """
@@ -52,10 +52,11 @@ def create_model_provider(
             generate_fn=gemini_generate_fn,
             recorder=recorder,
         )
-    if provider == "ollama":
-        return OllamaAdapter(
-            cfg,
-            http_post=ollama_http_post,
-            recorder=recorder,
-        )
+    if provider == "groq":
+        key = api_key if api_key is not None else groq_api_key_from_env()
+        if not key:
+            raise ModelAuthenticationError(
+                "GROQ_API_KEY is required for MODEL_PROVIDER=groq", provider="groq"
+            )
+        return GroqAdapter(cfg, api_key=key, recorder=recorder)
     raise ModelConfigurationError(f"Unsupported provider: {provider}")

@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 from uuid import uuid4
 
+from src.sandy.core.configuration.config import load_project_env
 from src.sandy.core.kernel.kernel import create_kernel
 from src.sandy.cognition.context.audio import AudioError
 from src.sandy.cognition.memory.memory import tokenize
@@ -69,6 +70,7 @@ class _VoiceLatencyTrace:
 
 
 def main() -> None:
+    load_project_env()
     try:
         sandy = create_kernel()
         sandy.start()

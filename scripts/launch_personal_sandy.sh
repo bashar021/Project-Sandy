@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Start Sandy's deliberately limited private/local release profile.
 # It never enables native sensors, remote devices, external integrations, or
-# background voice.  Set MODEL_NAME before launch to choose a local Ollama
-# model; the default matches the existing local acceptance trail.
+# background voice. Configure GROQ_API_KEY and optionally MODEL_NAME before
+# launch. Ollama is not part of the personal release provider path.
 set -euo pipefail
 
 SANDY_LAUNCH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,8 +22,8 @@ chmod 700 "$SANDY_RELEASE_DATA_DIR"
 
 export SANDY_DATA_DIR="$SANDY_RELEASE_DATA_DIR"
 export SANDY_RELEASE_PROFILE="personal-local-voice-v1"
-export MODEL_PROVIDER="${MODEL_PROVIDER:-ollama}"
-export MODEL_NAME="${MODEL_NAME:-llama3:8b}"
+export MODEL_PROVIDER="${MODEL_PROVIDER:-groq}"
+export MODEL_NAME="${MODEL_NAME:-llama-3.3-70b-versatile}"
 export MODEL_TEMPERATURE="${MODEL_TEMPERATURE:-0.7}"
 export MODEL_MAX_TOKENS="${MODEL_MAX_TOKENS:-1024}"
 export MODEL_TIMEOUT="${MODEL_TIMEOUT:-30}"

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 
 
@@ -33,12 +34,56 @@ def _default_personal_release_data_dir() -> Path:
 
 
 def _env_raw(name: str) -> str | None:
-    import os
-
     value = os.environ.get(name)
     if value is None or not str(value).strip():
         return None
     return str(value).strip()
+
+
+_PROJECT_ENV_KEYS = frozenset(
+    {
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "GRQ_API_KEY",
+        "MODEL_PROVIDER",
+        "MODEL_NAME",
+        "MODEL_TEMPERATURE",
+        "MODEL_MAX_TOKENS",
+        "MODEL_TIMEOUT",
+        "MODEL_MAX_RETRIES",
+        "GROQ_BASE_URL",
+        "SANDY_MEMORY_PROVIDER",
+        "SANDY_MEM0_MODE",
+        "GEMINI_EMBEDDING_MODEL",
+    }
+)
+
+
+def load_project_env(path: Path | None = None) -> None:
+    """Load allowlisted values from the project ``.env`` if present.
+
+    This is intentionally a small, dependency-free loader for the local CLI.
+    Existing process environment values always win, and unallowlisted entries
+    are ignored. Secrets are never printed, persisted, or returned.
+    """
+    env_path = path or (_default_project_root() / ".env")
+    try:
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        name = name.strip()
+        if name not in _PROJECT_ENV_KEYS or name in os.environ:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        if value:
+            os.environ[name] = value
 
 
 def _parse_env_float(name: str, raw: str) -> float:
@@ -134,7 +179,10 @@ class SandyConfig:
     model_max_tokens: int = 1024
     model_timeout: float = 30.0
     model_max_retries: int = 0
-    ollama_base_url: str = "http://127.0.0.1:11434"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    memory_provider: str = "local"
+    mem0_mode: str = "oss"
+    gemini_embedding_model: str = "gemini-embedding-001"
 
     # Phase 4 Slice 2 — optional versioned device/permission defaults file.
     # The file supplies defaults only; SecurityService and OS authorization
@@ -213,8 +261,19 @@ def get_config() -> SandyConfig:
         overrides["model_timeout"] = _parse_env_float("MODEL_TIMEOUT", value)
     if (value := _env_raw("MODEL_MAX_RETRIES")) is not None:
         overrides["model_max_retries"] = _parse_env_int("MODEL_MAX_RETRIES", value)
-    if (value := _env_raw("OLLAMA_BASE_URL")) is not None:
-        overrides["ollama_base_url"] = value
+    if (value := _env_raw("GROQ_BASE_URL")) is not None:
+        overrides["groq_base_url"] = value
+    if (value := _env_raw("SANDY_MEMORY_PROVIDER")) is not None:
+        overrides["memory_provider"] = value
+    if (value := _env_raw("SANDY_MEM0_MODE")) is not None:
+        overrides["mem0_mode"] = value
+    if (value := _env_raw("GEMINI_EMBEDDING_MODEL")) is not None:
+        overrides["gemini_embedding_model"] = value
     if (value := _env_raw("SANDY_PERMISSION_POLICY_FILE")) is not None:
         overrides["permission_policy_file"] = Path(value).expanduser()
+    if overrides.get("model_provider") == "ollama":
+        raise ConfigurationError(
+            "Ollama has been removed from Sandy; configure MODEL_PROVIDER=groq",
+            field="MODEL_PROVIDER",
+        )
     return SandyConfig(**overrides)

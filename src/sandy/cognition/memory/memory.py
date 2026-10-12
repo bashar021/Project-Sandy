@@ -233,8 +233,11 @@ class MemoryConflict:
 class MemoryStore:
     """Stores and retrieves Sandy's memories."""
 
-    def __init__(self, state: SandyState) -> None:
+    def __init__(self, state: SandyState, *, semantic_backend: object | None = None) -> None:
         self.state = state
+        # Optional external indexes are derived accelerators only. SQLite
+        # remains authoritative even when mirroring or querying fails.
+        self.semantic_backend = semantic_backend
 
     def initialize(self) -> None:
         self.state.execute(
@@ -433,6 +436,16 @@ class MemoryStore:
                 memory.valid_to,
             ),
         )
+
+        if self.semantic_backend is not None:
+            try:
+                add = getattr(self.semantic_backend, "add", None)
+                if callable(add):
+                    add(memory)
+            except Exception:
+                # A retrieval index must never turn a committed memory write
+                # into a failed write, nor leak provider diagnostics here.
+                pass
 
         return memory
 
@@ -909,4 +922,28 @@ class MemoryStore:
                 for item in candidates
                 if item.sensitivity == MEMORY_SENSITIVITY_NORMAL
             ]
+        if self.semantic_backend is not None:
+            try:
+                search = getattr(self.semantic_backend, "search", None)
+                ranked = search(query, limit=limit) if callable(search) else []
+                by_id = {item.memory_id: item for item in candidates}
+                derived: list[MemoryMatch] = []
+                for memory_id, score in ranked:
+                    memory = by_id.get(str(memory_id))
+                    if memory is not None:
+                        derived.append(
+                            MemoryMatch(
+                                memory=memory,
+                                score=float(score),
+                                matched_terms=(),
+                                semantic_score=float(score),
+                                retrieval_strategy="mem0",
+                            )
+                        )
+                if derived:
+                    return derived[:limit]
+            except Exception:
+                # Fall back to the deterministic local index if the derived
+                # provider is unavailable, stale, or incompatible.
+                pass
         return LocalSemanticMemoryIndex(candidates).search(query, limit=limit)

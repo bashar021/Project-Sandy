@@ -59,6 +59,11 @@ from src.sandy.cognition.learning.learning import LearningService
 from src.sandy.cognition.memory.memory import MemoryStore
 from src.sandy.providers.models import ModelInterface, create_model_provider
 from src.sandy.providers.models.configuration import model_provider_config_from_sandy
+from src.sandy.providers.models.configuration import (
+    gemini_api_key_from_env,
+    groq_api_key_from_env,
+)
+from src.sandy.providers.memory import Mem0DerivedMemoryIndex
 from src.sandy.perception.text.perception import PerceptionService
 from src.sandy.infrastructure.persistence.persistence import PersistenceService, RecoveryStatus
 from src.sandy.self.personality.personality import PersonalityService
@@ -382,7 +387,24 @@ def create_kernel(
         if not active or active[0] != runtime_generation or not current or current[0] != "active":
             raise RuntimeError("stale runtime generation cannot mutate durable state")
 
-    memory = MemoryStore(state)
+    semantic_backend = None
+    if config.memory_provider.strip().lower() == "mem0":
+        if config.mem0_mode.strip().lower() != "oss":
+            raise RuntimeError("SANDY_MEM0_MODE must be oss; Mem0 Platform is disabled")
+        if config.model_provider.strip().lower() != "groq":
+            raise RuntimeError("SANDY_MEMORY_PROVIDER=mem0 requires MODEL_PROVIDER=groq")
+        semantic_backend = Mem0DerivedMemoryIndex(
+            data_dir=config.data_dir,
+            llm_model=config.model_name,
+            embedding_model=config.gemini_embedding_model,
+            groq_api_key=groq_api_key_from_env(),
+            gemini_api_key=gemini_api_key_from_env(),
+        )
+        semantic_backend.validate_configuration()
+    elif config.memory_provider.strip().lower() != "local":
+        raise RuntimeError("SANDY_MEMORY_PROVIDER must be local or mem0")
+
+    memory = MemoryStore(state, semantic_backend=semantic_backend)
     memory.initialize()
 
     knowledge = KnowledgeStore(state)

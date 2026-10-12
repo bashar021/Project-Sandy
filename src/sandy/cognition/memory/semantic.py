@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, Sequence, TypeAlias
 
 from .memory import Memory, MemoryMatch, tokenize
 
@@ -23,10 +23,13 @@ _ALIASES = (
 )
 
 
+Embedding: TypeAlias = Counter[str] | Sequence[float]
+
+
 class SemanticEmbedder(Protocol):
     """Replaceable local/external embedding boundary; never memory authority."""
 
-    def embed(self, text: str) -> Counter[str]: ...
+    def embed(self, text: str) -> Embedding: ...
 
 
 class DeterministicSemanticEmbedder:
@@ -47,8 +50,19 @@ def _vector(text: str) -> Counter[str]:
     return values
 
 
-def _cosine(left: Counter[str], right: Counter[str]) -> float:
+def _cosine(left: Embedding, right: Embedding) -> float:
     if not left or not right:
+        return 0.0
+    if not isinstance(left, Counter) and not isinstance(right, Counter):
+        if len(left) != len(right):
+            return 0.0
+        dot = sum(float(a) * float(b) for a, b in zip(left, right))
+        if dot <= 0:
+            return 0.0
+        left_norm = math.sqrt(sum(float(value) ** 2 for value in left))
+        right_norm = math.sqrt(sum(float(value) ** 2 for value in right))
+        return dot / (left_norm * right_norm) if left_norm and right_norm else 0.0
+    if isinstance(left, Counter) != isinstance(right, Counter):
         return 0.0
     dot = sum(left[key] * right.get(key, 0.0) for key in left)
     if dot <= 0:

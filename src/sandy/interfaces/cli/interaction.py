@@ -118,6 +118,11 @@ class InteractionResult:
     status: str
     error: str | None
     created_at: str
+    # Only canonical final conversation content is eligible for spoken output.
+    # Phase-5 presentation overrides may differ from the persisted assistant
+    # message, so they intentionally remain text-only until that lifecycle has
+    # an explicit canonical persistence contract.
+    speech_safe_text: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -896,6 +901,7 @@ class InteractionService:
                     status="responded",
                     error=None,
                     created_at=created_at,
+                    speech_safe_text=(rendered if phase5_override is None else None),
                 )
             except Exception as exc:  # noqa: BLE001
                 self.perception.mark_output_failed(output.output_id, str(exc))

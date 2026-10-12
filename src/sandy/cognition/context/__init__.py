@@ -58,3 +58,22 @@ from .permission_settings import (
 )
 from .device_manager import DeviceInventoryService, DevicePreference, DevicePreferenceStore
 from .acquisition import AcquisitionError, AcquisitionMode, AcquisitionRequest, AcquisitionResult, SensorAcquisitionService
+from .advanced_local import (
+    AdvancedLocalCapabilityController,
+    AdvancedLocalDecision,
+    AdvancedLocalMode,
+    BargeInController,
+    BargeInState,
+    SensorOnboardingRequest,
+    SensorOnboardingStatus,
+)
+
+__all__ = [
+    "AdvancedLocalCapabilityController",
+    "AdvancedLocalDecision",
+    "AdvancedLocalMode",
+    "BargeInController",
+    "BargeInState",
+    "SensorOnboardingRequest",
+    "SensorOnboardingStatus",
+]

@@ -31,7 +31,7 @@ PRODUCTION_ELIGIBILITY = NOT_AUTHORIZED
 - Bounded five-second capture: `PASS`; non-empty WAV validated and deleted.
 - No transcript, memory, action, upload, or retained audio was created by the
   acceptance capture.
-- Chatterbox Multilingual initialization, live transcription/TTS languages,
+- Kokoro-ONNX physical playback, live transcription/TTS language acceptance,
   revocation/disconnection, and cross-application shortcut acceptance remain
   open.
 

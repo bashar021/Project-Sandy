@@ -4,14 +4,68 @@ import atexit
 import select
 import sys
 import threading
+import time
+from dataclasses import dataclass, field
+from uuid import uuid4
 
 from src.sandy.core.kernel.kernel import create_kernel
 from src.sandy.cognition.context.audio import AudioError
 from src.sandy.cognition.memory.memory import tokenize
 from src.sandy.interfaces.cli.phase4 import handle_phase4_request
 from src.sandy.cognition.interaction.voice_trust import VoiceInteractionBoundary
+from src.sandy.cognition.interaction.speech_authorization import PreSpeechSafetyController
 from src.sandy.operations.observability import new_correlation_id
+from src.sandy.providers.voice.authorized_fragments import AcousticFragmentBuilder
+from src.sandy.providers.voice.continuity import SpeechContinuityController
 from src.sandy.providers.voice.shortcut import MacOSGlobalPushToTalk
+from src.sandy.providers.voice.speech_delivery import SentenceSpeechCoordinator
+
+
+@dataclass
+class _VoiceLatencyTrace:
+    """Ephemeral, content-free timing for one local voice turn.
+
+    These diagnostics are intentionally printed only to the active CLI.  They
+    are not persisted as conversation, memory, or operational-event content.
+    """
+
+    turn_id: str
+    started: float = field(default_factory=time.perf_counter)
+    events: dict[str, float] = field(default_factory=dict)
+    unavailable: set[str] = field(default_factory=set)
+
+    def mark(self, event: str) -> None:
+        if event in self.events:
+            return
+        elapsed_ms = (time.perf_counter() - self.started) * 1000
+        self.events[event] = elapsed_ms
+        print(f"[VOICE turn={self.turn_id}] {event} +{elapsed_ms:.1f}ms")
+
+    def mark_unavailable(self, event: str, reason: str) -> None:
+        if event in self.events or event in self.unavailable:
+            return
+        self.unavailable.add(event)
+        print(f"[VOICE turn={self.turn_id}] {event} unavailable ({reason})")
+
+    def summarize(self) -> None:
+        pairs = (
+            ("first_sentence_ready", "first_tts_started"),
+            ("first_tts_started", "first_audio_ready"),
+            ("first_audio_ready", "first_playback_started"),
+            ("first_token_received", "first_playback_started"),
+            ("model_generation_completed", "first_playback_started"),
+        )
+        measured: list[tuple[str, float]] = []
+        for start, end in pairs:
+            if start in self.events and end in self.events:
+                measured.append((f"{start}->{end}", self.events[end] - self.events[start]))
+        if measured:
+            rendered = ", ".join(f"{name}={value:.1f}ms" for name, value in measured)
+            largest, duration = max(measured, key=lambda item: item[1])
+            print(
+                f"[VOICE turn={self.turn_id}] timing {rendered}; "
+                f"largest={largest} ({duration:.1f}ms)"
+            )
 
 
 def main() -> None:
@@ -45,9 +99,10 @@ def main() -> None:
         # loaded by the time the user triggers voice for the first time.
         speaker = getattr(sandy.local_voice, "speaker", None)
         if speaker is not None and speaker.available():
+            print("Local spoken responses: warming in the background.")
             def _prewarm() -> None:
                 try:
-                    speaker._ensure_worker()
+                    speaker.warm()
                 except Exception:  # noqa: BLE001
                     pass
             threading.Thread(target=_prewarm, daemon=True).start()
@@ -89,6 +144,8 @@ def main() -> None:
             # five-second reply, up to this cap; silence ends it.  This is not
             # background listening and does not persist beyond the session.
             for voice_turn in range(12):
+                voice_turn_id = f"voice-turn-{uuid4().hex}"
+                trace = _VoiceLatencyTrace(voice_turn_id)
                 try:
                     if voice_turn == 0:
                         print("Sandy: Listening… speak now (up to 5 seconds).")
@@ -122,41 +179,83 @@ def main() -> None:
                     print("Sandy: Voice input cannot confirm an approval. Please type the exact confirmation in the CLI.")
                     break
                 print(f"You (voice): {transcript}")
+                trace.mark("model_generation_started")
                 result = sandy.interaction.handle_text(
                     transcript,
                     session_id=session_id,
                     create_session=session_id is None,
                     create_conversation=True,
                 )
+                trace.mark("model_generation_completed")
+                # The current ModelInterface returns one validated completed
+                # response.  Do not imply token streaming before the security,
+                # persistence, and response policy pipeline can expose it.
+                trace.mark_unavailable(
+                    "first_token_received",
+                    "current model provider path is completed-response only",
+                )
                 session_id = result.session_id
                 if result.status == "responded":
                     speaker = getattr(sandy.local_voice, "speaker", None)
-                    # Start synthesis in background so it runs while the user reads
-                    # the text response, minimising the gap between text and audio.
-                    synth_path: list = []
-                    synth_error: list = []
-                    synth_thread: threading.Thread | None = None
-                    if speaker is not None and result.rendered_text:
-                        def _synthesize() -> None:
-                            try:
-                                synth_path.append(speaker.synthesize(result.rendered_text))
-                            except Exception as exc:  # noqa: BLE001
-                                synth_error.append(exc)
-                        synth_thread = threading.Thread(target=_synthesize, daemon=True)
-                        synth_thread.start()
                     print(f"Sandy: {result.rendered_text}")
-                    if speaker is not None:
-                        if synth_thread is not None:
-                            synth_thread.join()
-                        if synth_error:
-                            print(f"Sandy: Spoken reply unavailable: {synth_error[0]}")
+                    if speaker is not None and result.speech_safe_text:
+                        # Cognition owns release authorization.  The current
+                        # eligible path is deliberately final-response-only:
+                        # model prefixes remain buffered until an independently
+                        # proven PSSC route is introduced.
+                        authorization = PreSpeechSafetyController(voice_turn_id)
+                        decision = authorization.authorize_final_response(
+                            result.speech_safe_text,
+                            final_response_validated=True,
+                        )
+                        if not decision.authorized or decision.unit is None:
+                            print("Sandy: Spoken reply withheld safely; the text response remains available.")
                             break
-                        if synth_path:
-                            try:
-                                speaker.play_path(synth_path[0])
-                            except Exception as exc:  # Text response remains valid.
-                                print(f"Sandy: Spoken reply unavailable: {exc}")
-                                break
+                        fragments = AcousticFragmentBuilder().build(decision.unit)
+                        continuity = SpeechContinuityController()
+                        continuity.prime()
+                        if hasattr(speaker, "stream_response"):
+                            # Kokoro owns one continuous PCM session. The
+                            # response is already final-authorized; only its
+                            # bounded acoustic fragments enter the stream.
+                            played = speaker.stream_response(
+                                (fragment.text for fragment in fragments),
+                                turn_id=voice_turn_id,
+                                on_event=trace.mark,
+                            )
+                            if played:
+                                continuity.playback_started()
+                            errors = not played
+                            chunks_played = len(fragments) if played else 0
+                            chunks_requested = len(fragments)
+                        else:
+                            # Compatibility path for a bounded WAV speaker.
+                            delivery = SentenceSpeechCoordinator(speaker).deliver_fragments(
+                                voice_turn_id,
+                                (fragment.text for fragment in fragments),
+                                on_event=trace.mark,
+                            )
+                            errors = bool(delivery.errors)
+                            chunks_played = delivery.chunks_played
+                            chunks_requested = delivery.chunks_requested
+                            if chunks_played:
+                                continuity.playback_started()
+                        if errors:
+                            continuity.worker_or_device_failed("delivery_error")
+                        else:
+                            continuity.complete()
+                        trace.summarize()
+                        if errors or chunks_played != chunks_requested:
+                            print("Sandy: Spoken reply was incomplete; the text response above remains available.")
+                            # Playback failure is isolated from the voice
+                            # ingress. The text response is already visible;
+                            # allow the user to continue with another bounded
+                            # push-to-talk turn after the failed speaker was
+                            # cleaned up.
+                            continue
+                    elif speaker is not None:
+                        print("Sandy: Spoken reply withheld because the displayed response is not canonical conversation text.")
+                        break
                     else:
                         # A follow-up capture is meaningful only after a
                         # spoken answer, never after text-only output.

@@ -2,8 +2,9 @@
 
 **Status:** Local microphone selection, identified permission prompting,
 bounded capture, local Whisper wiring, and CLI push-to-talk are implemented.
-The selected Chatterbox Multilingual model initialization and full live
-English/Hindi/Hinglish conversation trail remain pending.
+The selected local Kokoro-ONNX model is installed and can synthesize local WAV
+artifacts. Full live English/Hindi/Hinglish playback and device acceptance
+remain pending.
 
 ## Technical acceptance matrix
 
@@ -48,11 +49,10 @@ Phase 1–6 behavior remains regression-safe.
 
 ## Remaining implementation blockers
 
-- Complete the local Chatterbox Multilingual model download/initialization; the
-  provider is wired but fails closed until its readiness marker exists.
+- Complete the live local Kokoro-ONNX spoken-response trail; synthesis is
+  wired and locally verified, but physical playback acceptance remains open.
 - Run the live Whisper transcription trail for English, Hindi, and Hinglish.
-- Run the live Chatterbox spoken-response trail for English, Hindi, and
-  Hinglish.
+- Run the live Kokoro spoken-response trail for English, Hindi, and Hinglish.
 - Test permission denial/revocation, selected-device disconnection, provider
   restart, and Control+Option+Space from another foreground application.
 - Complete the full regression after all local model integrations.

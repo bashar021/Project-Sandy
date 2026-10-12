@@ -1,15 +1,18 @@
 # Phase 6A2 — Advanced local voice & sensors
 
-**Recorded status:** Planned; no phase acceptance  
+**Recorded status:** Foundation implemented; phase acceptance not complete
 **Review basis:** existing documents, 2026-10-09; no fresh runtime acceptance in this reorganization.
 
 ## What is complete
 
-Deferred advanced local voice and sensor scope only.
+The deny-by-default capability gate, sensor handoff contract, and barge-in
+lifecycle foundation are implemented and unit-tested. Kernel registration is
+disabled by default.
 
 ## What remains
 
-Wake-word/background voice and local sensor expansion after Phase 6A and applicable consent work.
+Wake-word/background voice, live barge-in audio, and local sensor expansion
+after Phase 6A and applicable consent work.
 
 [Acceptance/closure evidence](ACCEPTANCE.MD) · [All phase statuses](../../../roadmap/STATUS.md)
 

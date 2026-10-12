@@ -24,6 +24,7 @@ from src.sandy.cognition.context.digital import DigitalContextAdapter, MacOSDigi
 from src.sandy.cognition.context.visual import VisionProviderRouter, VisualObservationService
 from src.sandy.cognition.context.audio import AudioObservationService, AudioProviderRouter
 from src.sandy.cognition.context.local_voice import LocalVoiceService
+from src.sandy.cognition.context.advanced_local import AdvancedLocalCapabilityController
 from src.sandy.cognition.context.physical import PhysicalObservationService
 from src.sandy.cognition.context.fusion import FusionService
 from src.sandy.cognition.context.permission_settings import PermissionConfig, PermissionPolicyService
@@ -33,7 +34,8 @@ from src.sandy.cognition.context.devices import PermissionDecision, PermissionPo
 from src.sandy.providers.platforms.fake import FakePlatformAdapter
 from src.sandy.providers.platforms.macos import MacOSPlatformAdapter
 from src.sandy.providers.platforms.macos_helper import MacOSHelperClient
-from src.sandy.providers.voice.local import BoundedMacOSMicrophoneSource, LocalChatterboxSpeaker, VoiceDeviceService, WhisperCppSpeechProvider
+from src.sandy.providers.voice.local import BoundedMacOSMicrophoneSource, VoiceDeviceService, WhisperCppSpeechProvider
+from src.sandy.providers.voice.kokoro_onnx import LocalKokoroSpeaker
 from src.sandy.cognition.context.conversation import ConversationStore
 from src.sandy.cognition.context.conversation_service import ConversationService
 from src.sandy.cognition.context.assembly import ContextAssembler, ContextAssemblyLimits
@@ -629,7 +631,10 @@ def create_kernel(
         # Exposed for CLI-only device selection and transparent diagnostics;
         # it is not a second inventory or permission authority.
         local_voice.device_service = voice_devices
-        local_voice.speaker = LocalChatterboxSpeaker(project_root=config.project_root)
+        # Kokoro is the sole configured local spoken-response engine. If its
+        # isolated runtime or model is unavailable, the CLI remains text-only;
+        # it never silently falls back to another TTS provider.
+        local_voice.speaker = LocalKokoroSpeaker(project_root=config.project_root)
     context_observations.register_source(
         source_id="filesystem", source_kind="filesystem", scope=identity.identity_id
     )
@@ -738,6 +743,9 @@ def create_kernel(
         permission_policy=permission_policy,
         acquisition=acquisition,
     )
+    # Phase 6A2 begins with a disabled policy boundary.  It does not activate
+    # wake-word, background audio, or sensors during kernel startup.
+    kernel.advanced_local = AdvancedLocalCapabilityController()
     # Install the same generation fence on every state mutation path after
     # composition is complete. Startup writes are still allowed for this
     # active generation, while a stale worker is rejected inside the commit

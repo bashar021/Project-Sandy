@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import os
 import json
+import select
 import subprocess
 import tempfile
 import threading
 import time
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -216,7 +218,10 @@ class WhisperCppSpeechProvider:
         path = self.source.path_for(artifact)
         try:
             completed = self._run(
-                [str(self.executable), "-m", str(self.model_path), "-f", str(path), "-l", "auto", "-nt", "-np"],
+                [
+                    str(self.executable), "-m", str(self.model_path), "-f", str(path),
+                    "-l", "auto", "-nt", "-np", "-nf", "-tp", "0", "-sns",
+                ],
                 check=False, capture_output=True, text=True, timeout=30,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -225,7 +230,7 @@ class WhisperCppSpeechProvider:
         now = _now()
         if completed.returncode != 0:
             raise LocalVoiceError("local speech transcription failed safely")
-        if not transcript or transcript.casefold() in {"[blank_audio]", "[silence]"}:
+        if not transcript or self._is_non_speech(transcript):
             return TranscriptionObservation(
                 observation_id=f"transcription-{uuid4().hex}", source_artifact_id=artifact.artifact_id,
                 transcript=None, interpretation=SpeechInterpretation.UNKNOWN, confidence=None, language=None,
@@ -240,6 +245,19 @@ class WhisperCppSpeechProvider:
             provider=self.provider_id, speaker_candidate=SpeakerCandidate("local_push_to_talk", confidence=None), ambient_possible=True,
             provenance={"artifact_id": artifact.artifact_id, "engine": "whisper.cpp", "mode": "local"},
         )
+
+    @staticmethod
+    def _is_non_speech(transcript: str) -> bool:
+        """Reject Whisper's ambient-sound labels as conversational input.
+
+        Whisper can produce labels such as ``[thunder]`` or ``[Birds chirping]``
+        for a noisy five-second capture.  Those are observations of sound, not
+        a user utterance, and must not enter Sandy's conversation pipeline.
+        """
+        normalized = transcript.strip().casefold()
+        if normalized in {"[blank_audio]", "[silence]", "[music]", "[noise]"}:
+            return True
+        return bool(re.fullmatch(r"\[[^\[\]]{1,120}\]", normalized))
 
 
 class LocalChatterboxSpeaker:
@@ -309,26 +327,63 @@ class LocalChatterboxSpeaker:
             )
         except OSError as exc:
             raise LocalVoiceError("local spoken response failed safely") from exc
-        # Wait for the "ready" signal \u2014 the model finishes loading here.
-        deadline = time.monotonic() + self._WORKER_READY_TIMEOUT
-        while time.monotonic() < deadline:
-            if proc.stdout is None:
-                break
-            line = proc.stdout.readline()
-            if not line:
-                break
-            try:
-                msg = json.loads(line.strip())
-                if msg.get("status") == "ready":
-                    self._worker = proc
-                    return proc
-            except json.JSONDecodeError:
-                continue
-        proc.kill()
-        proc.wait(timeout=5)
+        # Do not use a bare readline here: a wedged model load would otherwise
+        # ignore the nominal timeout and freeze the CLI indefinitely.
+        try:
+            message = self._read_message(proc, time.monotonic() + self._WORKER_READY_TIMEOUT)
+            if message is not None and message.get("status") == "ready":
+                self._worker = proc
+                return proc
+        finally:
+            if self._worker is not proc and proc.poll() is None:
+                proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
         raise LocalVoiceError("local spoken response failed safely")
 
-    def synthesize(self, text: str) -> Path:
+    @staticmethod
+    def _read_message(worker: subprocess.Popen[str], deadline: float) -> dict[str, object] | None:
+        """Read one JSON protocol message without a blocking-pipe hang.
+
+        A third-party model dependency can still write a startup notice to
+        stdout.  Ignore non-protocol lines until the deadline rather than
+        mistaking that noise for a failed worker startup.
+        """
+        if worker.stdout is None:
+            return None
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            readable, _, _ = select.select([worker.stdout], [], [], remaining)
+            if not readable:
+                return None
+            line = worker.stdout.readline()
+            if not line:
+                return None
+            try:
+                message = json.loads(line.strip())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(message, dict):
+                return message
+
+    def warm(self) -> None:
+        """Load the local model once for the current supervised CLI session."""
+        if not self.available():
+            return
+        with self._lock:
+            self._ensure_worker()
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        turn_id: str | None = None,
+        sequence_number: int | None = None,
+    ) -> Path:
         """Run TTS synthesis via the persistent worker and return the WAV path.
 
         The caller owns the returned file and must delete it when done.
@@ -354,30 +409,31 @@ class LocalChatterboxSpeaker:
                     "text": text,
                     "language": self._language(text),
                     "output_path": str(output),
+                    "turn_id": turn_id,
+                    "sequence_number": sequence_number,
                 })
                 if worker.stdin is None or worker.stdout is None:
                     raise LocalVoiceError("local spoken response failed safely")
                 worker.stdin.write(request + "\n")
                 worker.stdin.flush()
-                deadline = time.monotonic() + self._SYNTHESIS_TIMEOUT
-                while time.monotonic() < deadline:
-                    line = worker.stdout.readline()
-                    if not line:
-                        # Worker died unexpectedly; clear it so next call restarts.
-                        self._worker = None
-                        raise LocalVoiceError("local spoken response failed safely")
-                    try:
-                        msg = json.loads(line.strip())
-                    except json.JSONDecodeError:
-                        continue
-                    if msg.get("status") == "ok":
-                        if not output.is_file() or output.stat().st_size == 0:
-                            self._safe_unlink(output)
-                            raise LocalVoiceError("local spoken response failed safely")
-                        return output
-                    if msg.get("status") == "error":
+                msg = self._read_message(worker, time.monotonic() + self._SYNTHESIS_TIMEOUT)
+                if msg is None:
+                    # Timeout means no response was observed, not confirmed
+                    # worker termination.  Retire it so later turns cannot
+                    # inherit an indeterminate JSON protocol state.
+                    self._worker = None
+                    if worker.poll() is None:
+                        worker.terminate()
+                    raise LocalVoiceError("local spoken response failed safely")
+                if msg.get("status") == "ok":
+                    if msg.get("turn_id") != turn_id or msg.get("sequence_number") != sequence_number:
                         self._safe_unlink(output)
                         raise LocalVoiceError("local spoken response failed safely")
+                    if not output.is_file() or output.stat().st_size == 0:
+                        self._safe_unlink(output)
+                        raise LocalVoiceError("local spoken response failed safely")
+                    return output
+                self._safe_unlink(output)
                 raise LocalVoiceError("local spoken response failed safely")
             except LocalVoiceError:
                 self._safe_unlink(output)
@@ -386,14 +442,30 @@ class LocalChatterboxSpeaker:
                 self._safe_unlink(output)
                 raise LocalVoiceError("local spoken response failed safely") from exc
 
-    def play_path(self, path: Path) -> None:
+    def play_path(self, path: Path, *, cancel_event: threading.Event | None = None) -> bool:
         """Play a WAV file produced by synthesize() and delete it afterwards."""
+        playback: subprocess.Popen[str] | None = None
         try:
-            playback = subprocess.run(
-                ["/usr/bin/afplay", str(path)], capture_output=True, text=True, timeout=120, check=False,
+            playback = subprocess.Popen(
+                ["/usr/bin/afplay", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
+            deadline = time.monotonic() + 120
+            while playback.poll() is None and time.monotonic() < deadline:
+                if cancel_event is not None and cancel_event.is_set():
+                    playback.terminate()
+                    try:
+                        playback.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        playback.kill()
+                        playback.wait(timeout=2)
+                    return False
+                time.sleep(0.02)
+            if playback.poll() is None:
+                playback.terminate()
+                raise LocalVoiceError("local spoken response failed safely")
             if playback.returncode != 0:
                 raise LocalVoiceError("local audio playback failed safely")
+            return True
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise LocalVoiceError("local spoken response failed safely") from exc
         finally:

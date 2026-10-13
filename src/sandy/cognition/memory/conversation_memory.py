@@ -165,6 +165,9 @@ _FRIEND_NAME_QUERY = re.compile(
     r"(?i)\b(?:what\s+(?:is|['’]s)|do\s+yo?u?\s+know)\s+"
     r"(?:my\s+)?friend(?:['’]s)?\s+name\b"
 )
+_FRIEND_WORK_QUERY = re.compile(
+    r"(?i)^\s*(?:where\s+does|where\s+is)\s+my\s+friend\s+work\s*[?.!]*\s*$"
+)
 _CONFIRMATION = re.compile(
     r"(?i)^\s*(?:yes(?:\s*,?\s*(?:please|save\s+it|remember\s+it|go\s+ahead))?"
     r"|yes\s+please|confirmed?|confirm|save\s+(?:it|that)|"
@@ -375,6 +378,25 @@ def person_lookup_subject(text: str) -> str | None:
 
 def render_person_lookup(memory_store: MemoryStore, text: str) -> str | None:
     """Answer supported person/friend queries from active durable memory only."""
+    if _FRIEND_WORK_QUERY.fullmatch(_strip_speaker_prefix(text)):
+        memories = [
+            item
+            for item in memory_store.recall_all(include_superseded=False)
+            if item.memory_type != "system" and item.source != "system"
+        ]
+        friend_names = []
+        for item in memories:
+            match = re.match(r"^(.+?)\s+is\s+user's\s+friend\.?$", item.content, re.IGNORECASE)
+            if match:
+                friend_names.append(match.group(1).strip())
+        for name in friend_names:
+            for item in memories:
+                if name.casefold() in item.content.casefold() and re.search(
+                    r"(?i)\bworks?\s+(?:at|on)\b", item.content
+                ):
+                    return f"I remember {item.content}"
+        return "I don't have information about where your friend works yet."
+
     subject = person_lookup_subject(text)
     if subject is None:
         return None
@@ -409,12 +431,12 @@ def render_person_lookup(memory_store: MemoryStore, text: str) -> str | None:
         label = subject
 
     if not matches:
-        return f"I don't have information about {label} in confirmed memory."
+        return f"I don't have information about {label} yet."
     facts: list[str] = []
     for item in matches[:5]:
         if item.content not in facts:
             facts.append(item.content)
-    return "Based on confirmed memory: " + " ".join(facts)
+    return "I remember " + " ".join(facts)
 
 
 def render_current_project(memory_store: MemoryStore) -> str:
@@ -494,7 +516,7 @@ def render_direct_memory_lookup(memory_store: MemoryStore, text: str) -> str | N
     if not matches:
         return None
     best = matches[0]
-    return f"Based on confirmed memory: {best.memory.content}"
+    return f"I remember {best.memory.content}"
 
 
 def render_profile_lookup(memory_store: MemoryStore, text: str) -> str | None:
@@ -515,7 +537,8 @@ def render_profile_lookup(memory_store: MemoryStore, text: str) -> str | None:
         and _family_matches(family, item.content)
     ]
     if records:
-        return "Based on confirmed memory: " + records[0]
+        fact = re.sub(r"(?i)^user's\s+name\s+is\s+", "Your name is ", records[0])
+        return "I remember " + fact
     # Retain the existing ordinary-conversation behavior until an explicit
     # profile fact has actually been confirmed.  Once present, this exact
     # lookup path is deterministic and cannot be replaced by model prose.
@@ -818,7 +841,11 @@ def _family_matches(family: str, content: str) -> bool:
             or "working on " in lowered
         )
     if family == "user_name":
-        return "your confirmed name is" in lowered or "my name is" in lowered
+        return (
+            "your confirmed name is" in lowered
+            or "my name is" in lowered
+            or "user's name is" in lowered
+        )
     if family == "user_birthday":
         return "your birthday is" in lowered
     if family == "user_roommate":
@@ -845,6 +872,27 @@ def persist_confirmed_proposal(
     proposal: MemoryProposal,
 ) -> tuple[Memory, list[str]]:
     """Persist a confirmed fact and supersede prior active family facts atomically."""
+    if memory_store.authoritative_backend_enabled:
+        existing = [
+            item
+            for item in memory_store.recall_all(include_superseded=False)
+            if _family_matches(proposal.family, item.content)
+        ]
+        for item in existing:
+            if item.content.strip().casefold() == proposal.content.strip().casefold():
+                return item, []
+        saved = memory_store.remember(
+            memory_type="fact",
+            content=proposal.content,
+            source=proposal.source,
+            provenance="confirmed_in_conversation",
+            confidence=1.0,
+            inferred=False,
+        )
+        # Mem0's update/delete lifecycle is authoritative; supersession is
+        # represented by the new record and no SQLite memory row is created.
+        return saved, [item.memory_id for item in existing]
+
     active = [
         item
         for item in memory_store.recall_all(include_superseded=False)

@@ -1,4 +1,17 @@
-"""Phase 3 personal knowledge graph built on Sandy's WorldStore authority."""
+"""Neo4j personal graph boundary for the Mem0 memory release."""
 
-from .graph import *
+from .neo4j_graph import (
+    EntityResolution,
+    GraphFact,
+    Neo4jEntity,
+    Neo4jKnowledgeGraph,
+    Neo4jRelationship,
+)
 
+__all__ = [
+    "EntityResolution",
+    "GraphFact",
+    "Neo4jEntity",
+    "Neo4jKnowledgeGraph",
+    "Neo4jRelationship",
+]

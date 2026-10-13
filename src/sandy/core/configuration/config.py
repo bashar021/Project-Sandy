@@ -54,9 +54,25 @@ _PROJECT_ENV_KEYS = frozenset(
         "GROQ_BASE_URL",
         "SANDY_MEMORY_PROVIDER",
         "SANDY_MEM0_MODE",
+        "SANDY_MEM0_LLM_PROVIDER",
+        "SANDY_MEM0_LLM_MODEL",
         "GEMINI_EMBEDDING_MODEL",
+        "SANDY_MEM0_GRAPH_PROVIDER",
+        "SANDY_MEM0_GRAPH_URL",
+        "SANDY_MEM0_GRAPH_USERNAME",
+        "SANDY_MEM0_GRAPH_DATABASE",
+        "NEO4J_URL",
+        "NEO4J_USERNAME",
+        "NEO4J_PASSWORD",
+        "NEO4J_DATABASE",
     }
 )
+
+# Keep track of values supplied by the project .env separately from values
+# explicitly supplied by the caller's shell.  This lets the development/test
+# profile remain hermetic while the personal launcher can still use the
+# checked-in (ignored) local release configuration automatically.
+_PROJECT_ENV_VALUES: dict[str, str] = {}
 
 
 def load_project_env(path: Path | None = None) -> None:
@@ -84,6 +100,7 @@ def load_project_env(path: Path | None = None) -> None:
             value = value[1:-1]
         if value:
             os.environ[name] = value
+            _PROJECT_ENV_VALUES[name] = value
 
 
 def _parse_env_float(name: str, raw: str) -> float:
@@ -183,6 +200,13 @@ class SandyConfig:
     memory_provider: str = "local"
     mem0_mode: str = "oss"
     gemini_embedding_model: str = "gemini-embedding-001"
+    # Optional Mem0 graph enrichment. Credentials remain environment-only.
+    mem0_graph_provider: str = ""
+    mem0_graph_url: str = ""
+    mem0_graph_username: str = ""
+    mem0_graph_database: str = "neo4j"
+    mem0_llm_provider: str = "gemini"
+    mem0_llm_model: str = "gemini-3.8-flash"
 
     # Phase 4 Slice 2 — optional versioned device/permission defaults file.
     # The file supplies defaults only; SecurityService and OS authorization
@@ -264,11 +288,36 @@ def get_config() -> SandyConfig:
     if (value := _env_raw("GROQ_BASE_URL")) is not None:
         overrides["groq_base_url"] = value
     if (value := _env_raw("SANDY_MEMORY_PROVIDER")) is not None:
-        overrides["memory_provider"] = value
+        # Mem0 is the personal-release authority.  Do not let a local .env
+        # selector silently change ordinary development/test kernels; an
+        # explicit shell export still opts in from any profile.
+        if not (profile == "development" and _PROJECT_ENV_VALUES.get("SANDY_MEMORY_PROVIDER") == value):
+            overrides["memory_provider"] = value
     if (value := _env_raw("SANDY_MEM0_MODE")) is not None:
-        overrides["mem0_mode"] = value
+        if not (profile == "development" and _PROJECT_ENV_VALUES.get("SANDY_MEM0_MODE") == value):
+            overrides["mem0_mode"] = value
     if (value := _env_raw("GEMINI_EMBEDDING_MODEL")) is not None:
         overrides["gemini_embedding_model"] = value
+    if (value := _env_raw("SANDY_MEM0_GRAPH_PROVIDER")) is not None:
+        overrides["mem0_graph_provider"] = value
+    if (value := _env_raw("SANDY_MEM0_LLM_PROVIDER")) is not None:
+        overrides["mem0_llm_provider"] = value
+    if (value := _env_raw("SANDY_MEM0_LLM_MODEL")) is not None:
+        overrides["mem0_llm_model"] = value
+    if (value := _env_raw("SANDY_MEM0_GRAPH_URL")) is not None:
+        overrides["mem0_graph_url"] = value
+    if (value := _env_raw("SANDY_MEM0_GRAPH_USERNAME")) is not None:
+        overrides["mem0_graph_username"] = value
+    if (value := _env_raw("SANDY_MEM0_GRAPH_DATABASE")) is not None:
+        overrides["mem0_graph_database"] = value
+    # Also accept Mem0/Neo4j's documented names so the same local environment
+    # can be used with direct Mem0 tooling. SandyConfig never stores the secret.
+    if (value := _env_raw("NEO4J_URL")) is not None:
+        overrides["mem0_graph_url"] = value
+    if (value := _env_raw("NEO4J_USERNAME")) is not None:
+        overrides["mem0_graph_username"] = value
+    if (value := _env_raw("NEO4J_DATABASE")) is not None:
+        overrides["mem0_graph_database"] = value
     if (value := _env_raw("SANDY_PERMISSION_POLICY_FILE")) is not None:
         overrides["permission_policy_file"] = Path(value).expanduser()
     if overrides.get("model_provider") == "ollama":

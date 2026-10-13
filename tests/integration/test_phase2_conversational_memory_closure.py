@@ -141,7 +141,7 @@ def test_explicit_memory_statement_wins_over_task_language_and_name_lookup(kerne
     answer = kernel.conversation.send_message(
         conversation.conversation_id, "Can you tell me my name?"
     )
-    assert answer.response == "Based on confirmed memory: Your confirmed name is Bashar Alam."
+    assert answer.response == "I remember Your confirmed name is Bashar Alam."
 
 
 def test_birthday_roommate_and_host_are_confirmed_before_persistence(kernel):
@@ -156,7 +156,7 @@ def test_birthday_roommate_and_host_are_confirmed_before_persistence(kernel):
     birthday_answer = kernel.conversation.send_message(
         conversation.conversation_id, "Do you know my birthday date?"
     )
-    assert birthday_answer.response == "Based on confirmed memory: Your birthday is 2002-10-30."
+    assert birthday_answer.response == "I remember Your birthday is 2002-10-30."
 
     roommate = kernel.conversation.send_message(
         conversation.conversation_id, "My roommate is Deepak Singh Chauhan."
@@ -166,7 +166,7 @@ def test_birthday_roommate_and_host_are_confirmed_before_persistence(kernel):
     roommate_answer = kernel.conversation.send_message(
         conversation.conversation_id, "Who is my roommate?"
     )
-    assert roommate_answer.response == "Based on confirmed memory: Deepak Singh Chauhan is your roommate."
+    assert roommate_answer.response == "I remember Deepak Singh Chauhan is your roommate."
 
     host = kernel.conversation.send_message(
         conversation.conversation_id, "I am Sandy's host."
@@ -187,7 +187,7 @@ def test_trailing_explicit_remember_enters_confirmation_flow(kernel):
     confirmed = kernel.conversation.send_message(conversation.conversation_id, "yes")
     assert "saved" in confirmed.response.lower()
     answer = kernel.conversation.send_message(conversation.conversation_id, "Who is my roommate?")
-    assert answer.response == "Based on confirmed memory: Deepak Singh Chauhan is your roommate."
+    assert answer.response == "I remember Deepak Singh Chauhan is your roommate."
 
 
 def test_pending_project_is_reported_as_pending_not_missing(kernel):
@@ -374,9 +374,7 @@ def test_friend_name_and_first_name_queries_are_deterministic(kernel):
         conversation.conversation_id,
         "Do you know my friend's name?",
     )
-    assert unknown.response == (
-        "I don't have information about your friend in confirmed memory."
-    )
+    assert unknown.response == "I don't have information about your friend yet."
 
     kernel.conversation.send_message(
         conversation.conversation_id,

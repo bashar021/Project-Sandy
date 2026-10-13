@@ -23,11 +23,25 @@ chmod 700 "$SANDY_RELEASE_DATA_DIR"
 export SANDY_DATA_DIR="$SANDY_RELEASE_DATA_DIR"
 export SANDY_RELEASE_PROFILE="personal-local-voice-v1"
 export MODEL_PROVIDER="${MODEL_PROVIDER:-groq}"
-export MODEL_NAME="${MODEL_NAME:-llama-3.3-70b-versatile}"
+export MODEL_NAME="${MODEL_NAME:-openai/gpt-oss-120b}"
 export MODEL_TEMPERATURE="${MODEL_TEMPERATURE:-0.7}"
 export MODEL_MAX_TOKENS="${MODEL_MAX_TOKENS:-1024}"
 export MODEL_TIMEOUT="${MODEL_TIMEOUT:-30}"
 export MODEL_MAX_RETRIES="${MODEL_MAX_RETRIES:-0}"
+# The deterministic mock launcher path cannot initialize Mem0's external
+# Groq/Gemini-backed extractor.  Keep that test/dev path local while the
+# normal personal release remains Mem0-authoritative.
+if [[ "$MODEL_PROVIDER" == "mock" ]]; then
+  export SANDY_MEMORY_PROVIDER="local"
+  export SANDY_MEM0_MODE="oss"
+else
+  export SANDY_MEMORY_PROVIDER="${SANDY_MEMORY_PROVIDER:-mem0}"
+  export SANDY_MEM0_MODE="${SANDY_MEM0_MODE:-oss}"
+  export SANDY_MEM0_GRAPH_PROVIDER="${SANDY_MEM0_GRAPH_PROVIDER:-neo4j}"
+  export NEO4J_URL="${NEO4J_URL:-bolt://localhost:7687}"
+  export NEO4J_USERNAME="${NEO4J_USERNAME:-neo4j}"
+  export NEO4J_DATABASE="${NEO4J_DATABASE:-neo4j}"
+fi
 
 cd "$SANDY_LAUNCH_ROOT"
 exec ./.venv/bin/python -m src.sandy.interfaces.cli

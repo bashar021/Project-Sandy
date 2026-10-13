@@ -74,6 +74,4 @@ def test_semantic_career_question_uses_confirmed_profession_memory(kernel) -> No
     _chat(kernel, conversation.conversation_id, "Yes.")
 
     response = _chat(kernel, conversation.conversation_id, "What is my career?")
-    assert response == (
-        "Based on confirmed memory: Your profession is software engineering."
-    )
+    assert response == "I remember Your profession is software engineering."

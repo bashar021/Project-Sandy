@@ -18,6 +18,7 @@ MEMORY_SOURCE_USER = "user"
 MEMORY_SOURCE_USER_CORRECTION = "user_correction"
 MEMORY_SOURCE_EXPLICIT = "explicit"
 MEMORY_SOURCE_LEARNING = "learning"
+MEMORY_SOURCE_MEM0_AUTO = "mem0_auto"
 MEMORY_SENSITIVITY_NORMAL = "normal"
 MEMORY_SENSITIVITY_SENSITIVE = "sensitive"
 MEMORY_SENSITIVITY_RESTRICTED = "restricted"
@@ -150,6 +151,71 @@ def tokenize(text: str) -> list[str]:
     return tokens
 
 
+def _deterministic_fact(text: str) -> str | None:
+    """Normalize short, explicit personal facts without an LLM call."""
+    value = " ".join(str(text or "").strip().split())
+    if not value or value.rstrip().endswith(("?", "？")):
+        return None
+    value = re.sub(r"(?i)\bfreind\b", "friend", value)
+    value = re.sub(
+        r"(?i)^(?:ok\s+)?(?:(?:can|could|would)\s+you\s+|please\s+)?"
+        r"(?:save|store|remember|record)\s+(?:that\s+)?",
+        "",
+        value,
+    )
+    value = re.sub(
+        r"(?i)^(?:(?:this|the)\s+)?(?:information|fact)\s+(?:that\s+)?",
+        "",
+        value,
+    ).strip(" .,!;")
+
+    match = re.fullmatch(r"(?i)my\s+name\s+is\s+(.+)", value)
+    if match:
+        return f"User's name is {match.group(1).strip()}."
+
+    match = re.fullmatch(
+        r"(?i)my\s+friend(?:['’]s\s+name|\s+name)?\s+is\s+(.+)", value
+    )
+    if match:
+        return f"{match.group(1).strip()} is user's friend."
+
+    match = re.fullmatch(
+        r"(?i)(?:currently\s+)?i\s+am\s+(?:currently\s+)?working\s+on\s+(.+)",
+        value,
+    )
+    if match:
+        project = match.group(1).strip()
+        if project.lower().startswith("project "):
+            project = "Project " + project[8:].strip()
+        else:
+            project = f"Project {project}"
+        return f"My current project is {project}."
+
+    match = re.fullmatch(r"(?i)i\s+am\s+developing\s+(.+)", value)
+    if match:
+        return f"I am developing {match.group(1).strip()}."
+
+    match = re.fullmatch(
+        r"(?i)([A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})\s+"
+        r"(?:work|works|worked)\s+(?:at|on)\s+(.+)",
+        value,
+    )
+    if match:
+        return f"{match.group(1).strip()} works at {match.group(2).strip()}."
+
+    match = re.fullmatch(
+        r"(?i)([A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,3})\s+"
+        r"and\s+i\s+(?:both\s+)?work\s+on\s+(.+)",
+        value,
+    )
+    if match:
+        return f"{match.group(1).strip()} and I both work on {match.group(2).strip()}."
+
+    if re.fullmatch(r"(?i)project\s+[A-Za-z0-9][^?]{2,160}", value):
+        return f"{value.rstrip('.')} .".replace(" .", ".")
+    return None
+
+
 @dataclass
 class Memory:
     """A single piece of Sandy's persistent memory."""
@@ -239,7 +305,128 @@ class MemoryStore:
         # remains authoritative even when mirroring or querying fails.
         self.semantic_backend = semantic_backend
 
+    @property
+    def automatic_extraction_enabled(self) -> bool:
+        return bool(getattr(self.semantic_backend, "automatic_extraction", False))
+
+    @property
+    def authoritative_backend_enabled(self) -> bool:
+        return bool(getattr(self.semantic_backend, "authoritative_memory", False))
+
+    def auto_extract_conversation(
+        self,
+        *,
+        conversation_id: str,
+        user_content: str,
+        assistant_content: str,
+    ) -> list[Memory]:
+        """Persist safe candidates returned by the local Mem0 extractor."""
+        extractor = getattr(self.semantic_backend, "extract_conversation", None)
+        if not callable(extractor):
+            return []
+        # Explicit deterministic saves are committed synchronously by the
+        # conversation service. Do not feed the same statement back through
+        # Mem0 after the acknowledgement and create a duplicate memory.
+        if assistant_content.strip().casefold().startswith("saved."):
+            return []
+        # Do not spend an external extraction request on greetings, lookups,
+        # acknowledgements, or action questions.  Mem0 remains authoritative
+        # for actual personal-fact statements, while this gate keeps routine
+        # conversation below provider token limits.
+        candidate_text = user_content.strip().lower()
+        memory_markers = (
+            "i am ", "i'm ", "my ", "i love ", "i like ", "i prefer ",
+            "i live ", "i work ", "my friend", "my birthday", "remember ",
+            "name is ", "project is ", "project ", "working on ", "developing ",
+            "call me ", "please remember", "save the information", "works at ",
+            "work on ",
+        )
+        if (
+            "?" in candidate_text
+            or re.match(r"^(what|who|why|when|where|how|do|did|can|could|is|are|am)\b", candidate_text)
+        ):
+            return []
+        if not any(marker in candidate_text for marker in memory_markers):
+            return []
+
+        # Simple identity, relationship, work, and project statements are
+        # deterministic. Persist them directly through Mem0 before invoking
+        # its optional extractor; this avoids provider JSON failures for facts
+        # that already have an unambiguous structure.
+        if self.authoritative_backend_enabled:
+            deterministic = _deterministic_fact(user_content)
+            if deterministic:
+                self.remember(
+                    memory_type="fact",
+                    content=deterministic,
+                    source=MEMORY_SOURCE_MEM0_AUTO,
+                    provenance=f"mem0:conversation:{conversation_id}:deterministic",
+                    confidence=0.95,
+                    inferred=False,
+                    mirror=False,
+                )
+                return []
+
+        try:
+            candidates = extractor(
+                [
+                    {"role": "user", "content": user_content},
+                    {"role": "assistant", "content": assistant_content},
+                ],
+                conversation_id=conversation_id,
+            )
+        except Exception:
+            candidates = []
+
+        # For short, unambiguous personal facts, preserve the fact even if
+        # Mem0's optional extraction model returns malformed JSON or is
+        # temporarily rate-limited. This still writes only through Mem0 OSS;
+        # it is not a second memory authority.
+        if self.authoritative_backend_enabled and not candidates:
+            return []
+
+        # Mem0 has already persisted these extracted records. Do not create a
+        # second copy in SQLite or write them back into Mem0.
+        if self.authoritative_backend_enabled:
+            return []
+
+        blocked = re.compile(
+            r"(?i)\b(?:send|execute|approve|approved|authorize|permission|password|"
+            r"api[ -]?key|secret|token|bank account|credit card)\b"
+        )
+        existing = {
+            memory.content.casefold()
+            for memory in self.recall_all(include_superseded=False)
+        }
+        saved: list[Memory] = []
+        for content in candidates[:5]:
+            normalized = str(content).strip()
+            if (
+                not normalized
+                or len(normalized) > 500
+                or blocked.search(normalized)
+                or normalized.casefold() in existing
+            ):
+                continue
+            memory = self.remember(
+                memory_type="fact",
+                content=normalized,
+                source=MEMORY_SOURCE_MEM0_AUTO,
+                provenance=f"mem0:conversation:{conversation_id}",
+                confidence=0.75,
+                inferred=True,
+                mirror=False,
+            )
+            existing.add(normalized.casefold())
+            saved.append(memory)
+        return saved
+
     def initialize(self) -> None:
+        if self.authoritative_backend_enabled:
+            initializer = getattr(self.semantic_backend, "initialize", None)
+            if callable(initializer):
+                initializer()
+            return
         self.state.execute(
             """
             CREATE TABLE IF NOT EXISTS memories (
@@ -363,6 +550,7 @@ class MemoryStore:
         inferred: bool = False,
         valid_from: str | None = None,
         valid_to: str | None = None,
+        mirror: bool = True,
     ) -> Memory:
         if memory_id is None:
             memory_id = self._generate_memory_id()
@@ -396,6 +584,12 @@ class MemoryStore:
             valid_from=valid_from,
             valid_to=valid_to,
         )
+
+        if self.authoritative_backend_enabled:
+            writer = getattr(self.semantic_backend, "authoritative_add", None)
+            if not callable(writer):
+                raise RuntimeError("authoritative memory backend cannot write")
+            return writer(memory)
 
         self.state.execute(
             """
@@ -437,7 +631,7 @@ class MemoryStore:
             ),
         )
 
-        if self.semantic_backend is not None:
+        if mirror and self.semantic_backend is not None:
             try:
                 add = getattr(self.semantic_backend, "add", None)
                 if callable(add):
@@ -450,6 +644,11 @@ class MemoryStore:
         return memory
 
     def recall(self, memory_id: str) -> Memory | None:
+        if self.authoritative_backend_enabled:
+            for memory in self.recall_all(include_superseded=True):
+                if memory.memory_id == memory_id:
+                    return memory
+            return None
         row = self.state.fetch_one(
             self._SELECT + " WHERE memory_id = ?",
             (memory_id,),
@@ -461,6 +660,9 @@ class MemoryStore:
         return self._row_to_memory(row)
 
     def recall_all(self, *, include_superseded: bool = True) -> list[Memory]:
+        if self.authoritative_backend_enabled:
+            getter = getattr(self.semantic_backend, "authoritative_recall_all", None)
+            return list(getter()) if callable(getter) else []
         if include_superseded:
             rows = self.state.fetch_all(
                 self._SELECT + " ORDER BY created_at ASC, memory_id ASC"
@@ -669,6 +871,11 @@ class MemoryStore:
         return True
 
     def forget(self, memory_id: str) -> bool:
+        if self.authoritative_backend_enabled:
+            if self.recall(memory_id) is None:
+                return False
+            deleter = getattr(self.semantic_backend, "authoritative_delete", None)
+            return bool(deleter(memory_id)) if callable(deleter) else False
         row = self.state.fetch_one(
             """
             SELECT memory_id
@@ -708,6 +915,11 @@ class MemoryStore:
         valid_from: str | None = None,
         valid_to: str | None = None,
     ) -> bool:
+        if self.authoritative_backend_enabled:
+            if self.recall(memory_id) is None:
+                return False
+            updater = getattr(self.semantic_backend, "authoritative_update", None)
+            return bool(updater(memory_id, content)) if callable(updater) else False
         existing = self.recall(memory_id)
         if existing is None:
             return False
@@ -840,6 +1052,21 @@ class MemoryStore:
         if min_matched_terms < 0:
             raise ValueError("min_matched_terms must be >= 0")
 
+        if self.authoritative_backend_enabled:
+            finder = getattr(self.semantic_backend, "authoritative_search", None)
+            memories = list(finder(query, limit=limit)) if callable(finder) else []
+            return [
+                MemoryMatch(
+                    memory=memory,
+                    score=1.0,
+                    matched_terms=tuple(tokenize(query)),
+                    semantic_score=1.0,
+                    retrieval_strategy="mem0",
+                )
+                for memory in memories
+                if memory_type is None or memory.memory_type == memory_type
+            ][:limit]
+
         query_tokens = tokenize(query)
         if not query_tokens and not _normalize_text(query):
             return []
@@ -911,6 +1138,14 @@ class MemoryStore:
         The derived local index is rebuilt from authoritative Memory records for
         each query. It therefore never becomes a stale source of truth.
         """
+        if self.authoritative_backend_enabled:
+            return self.search_relevant(
+                query,
+                limit=limit,
+                memory_type=memory_type,
+                include_superseded=include_superseded,
+            )
+
         from src.sandy.cognition.memory.semantic import LocalSemanticMemoryIndex
 
         candidates = self.recall_all(include_superseded=include_superseded)

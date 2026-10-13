@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import os
 from pathlib import Path
 
 from src.sandy.agency.actions.agency import AgencyService
@@ -47,7 +48,7 @@ from src.sandy.cognition.context.conversation_intelligence import (
     ConversationIntelligenceService,
 )
 from src.sandy.cognition.context.world import WorldStore
-from src.sandy.cognition.knowledge_graph import PersonalKnowledgeGraph
+from src.sandy.cognition.knowledge_graph.neo4j_graph import Neo4jKnowledgeGraph
 from src.sandy.self.goals.goals import GoalStore, GoalsService, MotivationStore, ValueStore
 from src.sandy.core.identity.identity import SandyIdentity, load_or_create_identity
 from src.sandy.interfaces.cli.interaction import InteractionService, InterfaceService
@@ -387,18 +388,45 @@ def create_kernel(
         if not active or active[0] != runtime_generation or not current or current[0] != "active":
             raise RuntimeError("stale runtime generation cannot mutate durable state")
 
+    # The personal graph is a Neo4j capability alongside Mem0.  It is created
+    # before the memory adapter so authoritative Mem0 writes can project facts
+    # into the same graph without using the legacy SQLite graph.
+    mem0_enabled = config.memory_provider.strip().lower() == "mem0"
+    knowledge_graph = Neo4jKnowledgeGraph(
+        provider=config.mem0_graph_provider if mem0_enabled else "",
+        url=config.mem0_graph_url if mem0_enabled else "",
+        username=config.mem0_graph_username if mem0_enabled else "",
+        password=os.environ.get("NEO4J_PASSWORD") if mem0_enabled else None,
+        database=config.mem0_graph_database,
+    )
+    knowledge_graph.initialize()
+
     semantic_backend = None
     if config.memory_provider.strip().lower() == "mem0":
         if config.mem0_mode.strip().lower() != "oss":
             raise RuntimeError("SANDY_MEM0_MODE must be oss; Mem0 Platform is disabled")
-        if config.model_provider.strip().lower() != "groq":
-            raise RuntimeError("SANDY_MEMORY_PROVIDER=mem0 requires MODEL_PROVIDER=groq")
+        mem0_llm_provider = config.mem0_llm_provider.strip().lower()
+        if mem0_llm_provider not in {"gemini", "groq"}:
+            raise RuntimeError("SANDY_MEM0_LLM_PROVIDER must be gemini or groq")
+        mem0_llm_key = (
+            gemini_api_key_from_env()
+            if mem0_llm_provider == "gemini"
+            else groq_api_key_from_env()
+        )
         semantic_backend = Mem0DerivedMemoryIndex(
             data_dir=config.data_dir,
-            llm_model=config.model_name,
+            llm_model=config.mem0_llm_model,
             embedding_model=config.gemini_embedding_model,
             groq_api_key=groq_api_key_from_env(),
             gemini_api_key=gemini_api_key_from_env(),
+            graph_provider=config.mem0_graph_provider,
+            graph_url=config.mem0_graph_url,
+            graph_username=config.mem0_graph_username,
+            graph_database=config.mem0_graph_database,
+            graph_password=os.environ.get("NEO4J_PASSWORD"),
+            llm_provider=mem0_llm_provider,
+            llm_api_key=mem0_llm_key,
+            graph_backend=knowledge_graph,
         )
         semantic_backend.validate_configuration()
     elif config.memory_provider.strip().lower() != "local":
@@ -527,9 +555,11 @@ def create_kernel(
         phase5_service=phase5,
     )
 
+    # WorldStore remains available to the generic context subsystem.  The
+    # personal graph authority above is Neo4jKnowledgeGraph; no personal
+    # entity/relationship reads or writes are routed through WorldStore.
     world = WorldStore(state)
-    knowledge_graph = PersonalKnowledgeGraph(state, world)
-    knowledge_graph.initialize()
+    world.initialize()
     phase5.recipient_resolution = RecipientResolutionService(knowledge_graph)
     context_observations = ContextObservationService(state)
     # Context snapshots can be requested by fixtures and domain services before

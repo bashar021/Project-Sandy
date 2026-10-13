@@ -494,6 +494,13 @@ class ConversationService:
             content=response_text,
         )
 
+        if self.memory is not None and getattr(self.memory, "automatic_extraction_enabled", False):
+            self.memory.auto_extract_conversation(
+                conversation_id=conversation_id,
+                user_content=user_content,
+                assistant_content=response_text,
+            )
+
         learning_experience_id = self._record_learning_safely(
             request_id=request_id,
             conversation_id=conversation_id,
@@ -671,7 +678,40 @@ class ConversationService:
                 "confirmation_without_pending",
             )
 
-        proposal = extract_memory_proposal(user_content)
+        # In the Mem0-authoritative release, explicit and unambiguous save
+        # requests are committed before Sandy acknowledges them. This avoids a
+        # model-generated "unable to save" response followed by a hidden
+        # post-response extraction attempt.
+        if (
+            self.memory is not None
+            and getattr(self.memory, "automatic_extraction_enabled", False)
+        ):
+            from src.sandy.cognition.memory.memory import (
+                MEMORY_SOURCE_MEM0_AUTO,
+                _deterministic_fact,
+            )
+
+            fact = _deterministic_fact(user_content)
+            if fact is not None:
+                saved = self.memory.remember(
+                    memory_type="fact",
+                    content=fact,
+                    source=MEMORY_SOURCE_MEM0_AUTO,
+                    provenance=f"mem0:conversation:{conversation_id}:explicit",
+                    confidence=1.0,
+                    inferred=False,
+                    mirror=False,
+                )
+                return f"Saved. {saved.content}", candidate_state, "mem0_explicit_save"
+
+        # Mem0-enabled releases extract safe facts from completed chat turns.
+        # Local-only memory mode retains the explicit confirmation workflow.
+        proposal = (
+            None
+            if self.memory is not None
+            and getattr(self.memory, "automatic_extraction_enabled", False)
+            else extract_memory_proposal(user_content)
+        )
         if proposal is None:
             return None
 

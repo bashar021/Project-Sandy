@@ -76,6 +76,9 @@ class MemoryGroundingItem:
     confidence: float | None = None
     relevance_score: float | None = None
     matched_terms: tuple[str, ...] = ()
+    lexical_score: float | None = None
+    semantic_score: float | None = None
+    retrieval_strategy: str = "lexical"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -87,6 +90,9 @@ class MemoryGroundingItem:
             "confidence": self.confidence,
             "relevance_score": self.relevance_score,
             "matched_terms": list(self.matched_terms),
+            "lexical_score": self.lexical_score,
+            "semantic_score": self.semantic_score,
+            "retrieval_strategy": self.retrieval_strategy,
         }
 
 
@@ -192,7 +198,7 @@ class MemoryGroundingService:
     """
     Read-only memory grounding.
 
-    Uses MemoryStore.search_relevant (existing lexical authority).
+    Uses hybrid MemoryStore retrieval when available, with lexical fallback.
     Does not create, update, delete, or correct memories.
     """
 
@@ -218,9 +224,12 @@ class MemoryGroundingService:
         if not request.query:
             return ()
 
-        # matches = self._memory.search_relevant(request.query, limit=limit)
         search_query = _expand_preference_query(request.query)
-        matches = self._memory.search_relevant(search_query, limit=limit)
+        hybrid = getattr(self._memory, "search_hybrid", None)
+        if callable(hybrid):
+            matches = hybrid(search_query, limit=limit)
+        else:
+            matches = self._memory.search_relevant(search_query, limit=limit)
         items: list[MemoryGroundingItem] = []
         seen: set[str] = set()
         for match in matches:
@@ -240,9 +249,14 @@ class MemoryGroundingService:
                     source=str(getattr(memory, "source", "memory") or "memory"),
                     memory_type=str(getattr(memory, "memory_type", "") or ""),
                     created_at=getattr(memory, "created_at", None),
-                    confidence=None,
+                    confidence=getattr(memory, "confidence", None),
                     relevance_score=float(score) if score is not None else None,
                     matched_terms=tuple(str(t) for t in terms),
+                    lexical_score=getattr(match, "lexical_score", None),
+                    semantic_score=getattr(match, "semantic_score", None),
+                    retrieval_strategy=str(
+                        getattr(match, "retrieval_strategy", "lexical") or "lexical"
+                    ),
                 )
             )
             if len(items) >= limit:

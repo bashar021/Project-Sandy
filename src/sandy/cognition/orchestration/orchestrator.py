@@ -42,6 +42,7 @@ from .action_intelligence import (
 )
 from .model_context import ModelContextLimits, build_model_messages
 from .requests import IntelligenceRequest, IntelligenceValidationError
+from .response_policy import AnswerPlan, build_answer_plan
 from .results import IntelligenceResult, _safe_orchestration_metadata
 
 if TYPE_CHECKING:
@@ -238,11 +239,12 @@ class IntelligenceOrchestrator:
                 )
 
         # --- Model invocation (Stage 5 message construction) ---
+        answer_plan = build_answer_plan(request.input_text, reasoning_result)
         messages = self._build_model_messages(
             request, context_snapshot, reasoning_result
         )
         try:
-            model_result = self._model.generate(
+            model_result = self._generate_model(
                 messages,
                 interaction_context=request.interaction_context,
             )
@@ -288,7 +290,17 @@ class IntelligenceOrchestrator:
             pipeline=pipeline,
             reasoning_result=reasoning_result,
             context_snapshot=context_snapshot,
+            answer_plan=answer_plan,
         )
+
+    def _generate_model(
+        self,
+        messages: list[ModelMessage],
+        *,
+        interaction_context: "InteractionContext | None",
+    ) -> ModelResponse:
+        """Return one complete model result through the active provider."""
+        return self._model.generate(messages, interaction_context=interaction_context)
 
     def _pipeline_labels(self) -> tuple[str, str]:
         if self._assembler is not None:
@@ -339,6 +351,7 @@ class IntelligenceOrchestrator:
         reasoning_result: ReasoningResult | None = None,
         context_snapshot: ContextSnapshot | None = None,
         reasoning_id: str | None = None,
+        answer_plan: AnswerPlan | None = None,
     ) -> IntelligenceResult:
         assert request.request_id is not None
         resolved_reasoning_id = reasoning_id
@@ -350,6 +363,8 @@ class IntelligenceOrchestrator:
         }
         if reasoning_result is not None:
             safe_extra["reasoning_status"] = reasoning_result.status
+        if answer_plan is not None:
+            safe_extra["answer_plan"] = answer_plan.to_metadata()
 
         if not isinstance(model_result, ModelResponse):
             return IntelligenceResult.model_failure(
@@ -387,6 +402,8 @@ class IntelligenceOrchestrator:
                 ),
             )
 
+        # Validate the provider output first so violations remain observable,
+        # even when the trusted answer policy replaces the final wording.
         content = model_result.content
         validation = self._validate_response(
             request,
@@ -395,8 +412,14 @@ class IntelligenceOrchestrator:
             context_snapshot=context_snapshot,
         )
         if validation is not None:
-            content = validation.text
             safe_extra["response_validation"] = validation.to_dict()
+            content = validation.text
+
+        if answer_plan is not None and answer_plan.enforce_reasoning:
+            # The model may phrase normal conversation, but it cannot replace
+            # trusted conclusions for factual or authority-sensitive requests.
+            content = answer_plan.response_text or content
+            safe_extra["response_policy"] = "trusted_reasoning_conclusion"
 
         return IntelligenceResult.success(
             request_id=request.request_id,

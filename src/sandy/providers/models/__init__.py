@@ -3,6 +3,7 @@
 from .configuration import (
     ModelProviderConfig,
     gemini_api_key_from_env,
+    groq_api_key_from_env,
     load_model_provider_config,
     model_provider_config_from_sandy,
 )
@@ -22,12 +23,13 @@ from .messages import ModelMessage, ModelRole, normalize_role
 from .mock import MockModel
 from .observability import ModelCallRecord, ModelCallRecorder
 from .providers.gemini import GeminiAdapter
-from .providers.ollama import OllamaAdapter
+from .providers.groq import GroqAdapter
 from .responses import ModelResponse, ModelStatus, ModelUsage
 
 __all__ = [
     "FailingModel",
     "GeminiAdapter",
+    "GroqAdapter",
     "ModelAuthenticationError",
     "ModelCallRecord",
     "ModelCallRecorder",
@@ -45,9 +47,9 @@ __all__ = [
     "ModelTimeoutError",
     "ModelUsage",
     "MockModel",
-    "OllamaAdapter",
     "create_model_provider",
     "gemini_api_key_from_env",
+    "groq_api_key_from_env",
     "load_model_provider_config",
     "model_provider_config_from_sandy",
     "normalize_role",

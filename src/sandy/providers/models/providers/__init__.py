@@ -1,6 +1,6 @@
 """Provider adapters package."""
 
 from .gemini import GeminiAdapter
-from .ollama import OllamaAdapter
+from .groq import GroqAdapter
 
-__all__ = ["GeminiAdapter", "OllamaAdapter"]
+__all__ = ["GeminiAdapter", "GroqAdapter"]

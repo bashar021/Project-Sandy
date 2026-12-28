@@ -77,7 +77,7 @@ Nested subprocess tests now resolve `PROJECT_ROOT` via `Path(__file__).resolve()
 | ---------------------- | ------------------------------------------------------------------------------ |
 | `docs/architecture/`   | Architecture 14-parts, flow diagram, folder-structure, this migration report   |
 | `docs/phases/`         | Phase 1 roadmap, development roadmap, cursor reports, personality report       |
-| `docs/specifications/` | features.md, capability map HTML                                               |
+| `docs/requirements/catalogue/` | features.md, capability map HTML                                               |
 | `docs/decisions/`      | README pointing to Phase 1 technical decisions (historical location preserved) |
 | `docs/operations/`     | Reserved                                                                       |
 | `docs/research/`       | Reserved                                                                       |

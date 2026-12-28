@@ -26,7 +26,6 @@ from src.sandy.providers.models import (
     ModelStatus,
     ModelTimeoutError,
     MockModel,
-    OllamaAdapter,
     create_model_provider,
     load_model_provider_config,
 )
@@ -73,7 +72,7 @@ def test_configuration_validation(monkeypatch: pytest.MonkeyPatch):
     with pytest.raises(ModelConfigurationError):
         load_model_provider_config(provider="unknown-cloud")
     with pytest.raises(ModelConfigurationError):
-        load_model_provider_config(provider="ollama", model_name="")
+        load_model_provider_config(provider="retired-local-provider", model_name="x")
     with pytest.raises(ModelConfigurationError):
         load_model_provider_config(provider="gemini", model_name="")
 
@@ -149,52 +148,6 @@ def test_gemini_missing_key_via_factory(monkeypatch: pytest.MonkeyPatch):
     with pytest.raises(ModelAuthenticationError):
         create_model_provider(
             ModelProviderConfig(provider="gemini", model_name="gemini-2.0-flash")
-        )
-
-
-def test_ollama_adapter_translation_with_fake_http():
-    def fake_post(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        assert url.endswith("/api/chat")
-        assert payload["model"] == "gemma3:1b"
-        assert payload["stream"] is False
-        assert payload["messages"][0]["role"] == "user"
-        return {
-            "message": {"role": "assistant", "content": "local reply"},
-            "prompt_eval_count": 4,
-            "eval_count": 6,
-            "done_reason": "stop",
-        }
-
-    cfg = ModelProviderConfig(
-        provider="ollama", model_name="gemma3:1b", timeout_seconds=5
-    )
-    recorder = ModelCallRecorder()
-    adapter = OllamaAdapter(cfg, http_post=fake_post, recorder=recorder)
-    result = adapter.generate([ModelMessage(role="user", content="hi")])
-    assert result.content == "local reply"
-    assert result.provider == "ollama"
-    assert result.model == "gemma3:1b"
-    assert result.usage is not None
-    assert result.usage.total_tokens == 10
-    assert recorder.list_records()[0].provider == "ollama"
-
-
-def test_ollama_connection_and_invalid_response():
-    cfg = ModelProviderConfig(provider="ollama", model_name="gemma3:1b")
-
-    def boom(url, payload, timeout):
-        raise ModelProviderError("down", provider="ollama")
-
-    def empty(url, payload, timeout):
-        return {"message": {"content": ""}}
-
-    with pytest.raises(ModelProviderError):
-        OllamaAdapter(cfg, http_post=boom).generate(
-            [ModelMessage(role="user", content="hi")]
-        )
-    with pytest.raises(ModelInvalidResponseError):
-        OllamaAdapter(cfg, http_post=empty).generate(
-            [ModelMessage(role="user", content="hi")]
         )
 
 
@@ -284,36 +237,5 @@ def test_live_gemini_smoke():
     result = adapter.generate(
         [ModelMessage(role="user", content="Reply with exactly: pong")]
     )
-    assert result.status == ModelStatus.SUCCESS
-    assert result.content.strip()
-
-
-@pytest.mark.skipif(
-    os.environ.get("SANDY_LIVE_MODEL_TESTS") != "1",
-    reason="Live provider tests require SANDY_LIVE_MODEL_TESTS=1",
-)
-def test_live_ollama_gemma_smoke():
-    import urllib.error
-    import urllib.request
-
-    base = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-    try:
-        urllib.request.urlopen(f"{base}/api/tags", timeout=2)
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"Ollama not reachable: {exc}")
-
-    adapter = create_model_provider(
-        ModelProviderConfig(
-            provider="ollama",
-            model_name=os.environ.get("MODEL_NAME", "gemma3:1b"),
-            timeout_seconds=60,
-            max_retries=0,
-            ollama_base_url=base,
-        )
-    )
-    result = adapter.generate(
-        [ModelMessage(role="user", content="Reply with exactly: pong")]
-    )
-    assert isinstance(result, ModelResponse)
     assert result.status == ModelStatus.SUCCESS
     assert result.content.strip()

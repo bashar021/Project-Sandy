@@ -212,6 +212,8 @@ class ConversationalState:
     conversation_phase: str = "opening"
     relevant_references: tuple[str, ...] = ()
     last_correction: str | None = None
+    pending_memory_proposal: dict[str, Any] | None = None
+    pending_controlled_action: dict[str, Any] | None = None
     updated_at: str = field(default_factory=_now)
     turn_count: int = 0
 
@@ -269,6 +271,8 @@ class ConversationalState:
             conversation_phase=str(data.get("conversation_phase") or "opening"),
             relevant_references=tuple(data.get("relevant_references") or ()),
             last_correction=data.get("last_correction"),
+            pending_memory_proposal=data.get("pending_memory_proposal"),
+            pending_controlled_action=data.get("pending_controlled_action"),
             updated_at=str(data.get("updated_at") or _now()),
             turn_count=int(data.get("turn_count") or 0),
         )
@@ -572,6 +576,12 @@ def analyze_turn(
         conversation_phase=phase,
         relevant_references=refs,
         last_correction=last_correction,
+        pending_memory_proposal=(
+            prior.pending_memory_proposal if prior else None
+        ),
+        pending_controlled_action=(
+            prior.pending_controlled_action if prior else None
+        ),
         updated_at=_now(),
         turn_count=(prior.turn_count if prior else 0) + 1,
     )

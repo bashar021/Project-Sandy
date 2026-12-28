@@ -108,6 +108,7 @@ class ContextAssembler:
         knowledge_store: KnowledgeStore | None = None,
         memory_grounding: MemoryGroundingService | None = None,
         knowledge_grounding: KnowledgeGroundingService | None = None,
+        knowledge_graph: Any | None = None,
         conversation_intelligence: ConversationIntelligenceService | None = None,
         limits: ContextAssemblyLimits | None = None,
     ) -> None:
@@ -117,6 +118,7 @@ class ContextAssembler:
         self._knowledge = knowledge_store
         self._memory_grounding = memory_grounding
         self._knowledge_grounding = knowledge_grounding
+        self._knowledge_graph = knowledge_graph
         self._conversation_intelligence = conversation_intelligence
         self.limits = limits or ContextAssemblyLimits()
 
@@ -189,6 +191,7 @@ class ContextAssembler:
         limits = self.limits
         grounded_memories: list[Any] = []
         grounded_knowledge: list[Any] = []
+        personal_knowledge: list[Any] = []
 
         if use_grounding:
             grounding_req = grounding_request_from_intelligence(request)
@@ -220,6 +223,15 @@ class ContextAssembler:
             sources.append("memory")
         if grounded_knowledge:
             sources.append("knowledge")
+        if self._knowledge_graph is not None:
+            try:
+                personal_knowledge = list(
+                    self._knowledge_graph.ground(request.input_text, limit=5)
+                )
+            except Exception:  # noqa: BLE001 — optional degradation
+                personal_knowledge = []
+            if personal_knowledge:
+                sources.append("personal_knowledge_graph")
 
         conversational_state = None
         if self._conversation_intelligence is not None:
@@ -257,6 +269,7 @@ class ContextAssembler:
             _dedupe(list(grounded_knowledge)),
             limits.max_knowledge_items,
         )
+        personal_items = _limit(_dedupe(personal_knowledge), 5)
         world_cap = limits.max_world_entities_per_list
 
         return replace(
@@ -270,6 +283,7 @@ class ContextAssembler:
             relationships=rels,
             relevant_memories=memories,
             relevant_knowledge=knowledge_items,
+            relevant_personal_knowledge=personal_items,
             active_projects=_limit(
                 _dedupe(list(base.active_projects)), world_cap
             ),

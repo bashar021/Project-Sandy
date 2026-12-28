@@ -15,6 +15,13 @@ from src.sandy.perception.text.perception import (
 )
 from src.sandy.infrastructure.persistence.state import SandyState
 from src.sandy.cognition.context.world import PROVENANCE_SOURCES
+from src.sandy.cognition.interaction import (
+    classify_interaction,
+    InteractionIntent,
+    normalize_interaction,
+    route_interaction,
+    select_response_mode,
+)
 
 
 INTERFACE_TYPES = frozenset({"cli", "text", "test"})
@@ -111,6 +118,11 @@ class InteractionResult:
     status: str
     error: str | None
     created_at: str
+    # Only canonical final conversation content is eligible for spoken output.
+    # Phase-5 presentation overrides may differ from the persisted assistant
+    # message, so they intentionally remain text-only until that lifecycle has
+    # an explicit canonical persistence contract.
+    speech_safe_text: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -647,6 +659,7 @@ class InteractionService:
         input_adapter: TextInputAdapter | None = None,
         output_adapter: TextOutputAdapter | None = None,
         security_service: Any | None = None,
+        phase5_service: Any | None = None,
     ) -> None:
         self.interfaces = interfaces
         self.perception = perception
@@ -654,6 +667,7 @@ class InteractionService:
         self.input_adapter = input_adapter or TextInputAdapter()
         self.output_adapter = output_adapter or TextOutputAdapter()
         self.security_service = security_service
+        self.phase5_service = phase5_service
 
     def handle_text(
         self,
@@ -719,6 +733,44 @@ class InteractionService:
                 session.session_id, conversation_id=conversation_id
             )
 
+        # Phase 5 Stages 1–2: record deterministic interaction shape as
+        # presentation metadata. Existing Conversation, Context, Memory,
+        # Agency, and provider services remain authoritative.
+        normalized_request = normalize_interaction(
+            normalized_text,
+            interface_id=interface_id,
+            session_id=session.session_id,
+            conversation_id=conversation_id,
+            metadata=metadata,
+        )
+        interaction_intent = classify_interaction(normalized_request.content)
+        interaction_route = route_interaction(normalized_request.content)
+        interaction_intent = interaction_route.intent
+        response_mode = select_response_mode(
+            normalized_request.content, interaction_intent
+        )
+        metadata = {
+            **metadata,
+            "phase5_intent": interaction_intent.value,
+            "phase5_response_mode": response_mode.value,
+            "phase5_route_operations": "+".join(item.intent.value for item in interaction_route.operations),
+        }
+        phase5_plan = None
+        if self.phase5_service is not None:
+            phase5_plan = self.phase5_service.plan(
+                normalized_request.content,
+                conversation_id=conversation_id,
+                interface=interface_id,
+            )
+            metadata.update(
+                {
+                    "phase5_plan_intent": phase5_plan.intent.value,
+                    "phase5_plan_mode": phase5_plan.response_mode,
+                    "phase5_plan_brevity": phase5_plan.presentation.brevity,
+                    "phase5_plan_uncertainty": str(phase5_plan.presentation.uncertainty),
+                }
+            )
+
         try:
             perception_input = self.perception.normalize_text_input(
                 interface_id=interface_id,
@@ -755,6 +807,66 @@ class InteractionService:
 
         try:
             turn = self.conversation.send_message(conversation_id, normalized_text)
+            phase5_override = None
+            if self.phase5_service is not None:
+                active_before = self.phase5_service.working_communication.store.get(conversation_id)
+                grounded_response = self.phase5_service.validate_generated_communication(
+                    normalized_text, turn.response
+                )
+                route = route_interaction(normalized_text)
+                revising = active_before is not None and route.intent not in {
+                    InteractionIntent.DRAFT, InteractionIntent.REPLY, InteractionIntent.PREPARE,
+                } and any(word in normalized_text.casefold() for word in ("actually", "use ", "address ", "make it", "change"))
+                # Draft fallback is strictly route-gated. An active draft must
+                # never influence ordinary answers, explanations, memory
+                # lookups, or Current Situation questions.
+                if route.intent in {
+                    InteractionIntent.DRAFT,
+                    InteractionIntent.REPLY,
+                    InteractionIntent.PREPARE,
+                    InteractionIntent.REWRITE,
+                    InteractionIntent.TRANSLATE,
+                } or revising:
+                    grounded_response = self.phase5_service.communication_fallback(
+                        normalized_text,
+                        grounded_response,
+                        revising=revising,
+                        previous_draft=active_before.current_draft if active_before else None,
+                    )
+                phase5_override = self.phase5_service.record_communication_turn(
+                    conversation_id, normalized_text, grounded_response
+                )
+                if phase5_override is None and (
+                    route.intent in {
+                        InteractionIntent.DRAFT,
+                        InteractionIntent.REPLY,
+                        InteractionIntent.PREPARE,
+                        InteractionIntent.REWRITE,
+                        InteractionIntent.TRANSLATE,
+                    }
+                    or revising
+                ):
+                    phase5_override = grounded_response
+                if phase5_override is None:
+                    phase5_override = self.phase5_service.situation_response_guard(
+                        normalized_text, phase5_plan
+                    ) if phase5_plan is not None else None
+                if phase5_override is None:
+                    phase5_override = self.phase5_service.untrusted_transcript_response(normalized_text)
+                if phase5_override is None:
+                    explanation = self.phase5_service.explanation_fallback(
+                        normalized_text, turn.response
+                    )
+                    if explanation is not None:
+                        phase5_override = explanation
+                if phase5_override is None:
+                    sanitized = self.phase5_service.sanitize_model_claims(turn.response)
+                    if sanitized != turn.response:
+                        phase5_override = sanitized
+                if phase5_override is None and phase5_plan is not None:
+                    concise = self.phase5_service.enforce_concise(turn.response, phase5_plan)
+                    if concise != turn.response:
+                        phase5_override = concise
             self.perception.record_event(
                 interface_id=interface_id,
                 session_id=session.session_id,
@@ -769,7 +881,7 @@ class InteractionService:
             output = self.perception.create_output(
                 interface_id=interface_id,
                 session_id=session.session_id,
-                content=turn.response,
+                content=phase5_override or turn.response,
                 correlation_id=perception_input.correlation_id,
                 conversation_id=conversation_id,
             )
@@ -789,6 +901,7 @@ class InteractionService:
                     status="responded",
                     error=None,
                     created_at=created_at,
+                    speech_safe_text=(rendered if phase5_override is None else None),
                 )
             except Exception as exc:  # noqa: BLE001
                 self.perception.mark_output_failed(output.output_id, str(exc))

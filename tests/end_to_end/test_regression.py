@@ -190,7 +190,12 @@ assert kernel.prediction_store is not None
     assert "sandy-primary" in result.stdout
 
 
-def test_python_module_entry_point():
+def test_python_module_entry_point(tmp_path: Path):
+    # Do not inherit a caller's crash-harness or live-acceptance data root.
+    # Gate 4 intentionally fails closed on unsafe/symlinked roots; this
+    # entry-point smoke test must use its own clean local root.
+    data_dir = tmp_path / "entrypoint-data"
+    data_dir.mkdir()
     result = subprocess.run(
         [sys.executable, "-m", "src.sandy.kernel"],
         cwd=PROJECT_ROOT,
@@ -199,6 +204,7 @@ def test_python_module_entry_point():
         env={
             **dict(__import__("os").environ),
             "PYTHONPATH": str(PROJECT_ROOT),
+            "SANDY_DATA_DIR": str(data_dir),
         },
         check=False,
     )

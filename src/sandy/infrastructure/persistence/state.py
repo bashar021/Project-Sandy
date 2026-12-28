@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 
 # Local Phase 1 defaults:
@@ -53,6 +53,14 @@ class SandyState:
         self.database_path = Path(database_path)
         self.busy_timeout_ms = max(0, busy_timeout_ms)
         self.enable_wal = enable_wal
+        self._runtime_fence: Callable[[Any], None] | None = None
+
+    def set_runtime_fence(self, fence: Callable[[Any], None] | None) -> None:
+        """Set the single runtime-generation fence for durable mutations."""
+        self._runtime_fence = fence
+
+    def get_runtime_fence(self) -> Callable[[Any], None] | None:
+        return self._runtime_fence
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=self.busy_timeout_ms / 1000)
@@ -85,7 +93,11 @@ class SandyState:
         parameters: tuple[Any, ...] = (),
     ) -> None:
         with self._connect() as connection:
+            if self._runtime_fence is not None:
+                self._runtime_fence(connection)
             connection.execute(query, parameters)
+            if self._runtime_fence is not None:
+                self._runtime_fence(connection)
             connection.commit()
 
     def fetch_one(
@@ -121,6 +133,8 @@ class SandyState:
         try:
             connection.execute("BEGIN")
             yield TransactionConnection(connection)
+            if self._runtime_fence is not None:
+                self._runtime_fence(connection)
             connection.commit()
         except Exception:
             connection.rollback()

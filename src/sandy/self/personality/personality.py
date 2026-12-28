@@ -964,6 +964,14 @@ class PersonalityService:
 
     def set_interaction_preference(self, **kwargs: Any) -> InteractionPreferences:
         kwargs.setdefault("source", "explicit")
+        # Normalize natural-language presentation terms at the persistence
+        # boundary; callers and proposal objects may retain the user's wording.
+        if kwargs.get("verbosity") in {"concise", "brief", "short"}:
+            kwargs["verbosity"] = "low"
+        elif kwargs.get("verbosity") in {"detailed", "long"}:
+            kwargs["verbosity"] = "high"
+        elif kwargs.get("verbosity") == "normal":
+            kwargs["verbosity"] = "medium"
         return self.preference_store.upsert_preferences(**kwargs)
 
     def clear_interaction_preference(self, field_name: str) -> InteractionPreferences:

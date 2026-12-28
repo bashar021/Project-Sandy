@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="400 240 440 280" role="img" aria-label="Sandy linked to SQLite, Mem0, Neo4j, Groq and Google Gemini">
+<rect x="400" y="240" width="440" height="280" rx="10" fill="#10131a"/>
+<g stroke="#718096" stroke-width="1.5" opacity=".7"><path d="M468 331L600 282M468 331V429M468 331L600 478M732 429L600 282M468 331L732 429M468 331H732"/></g>
+<g stroke="#f4f7fb" stroke-width="1.5"><g fill="#e09f3e"><circle cx="600" cy="282" r="22"/><circle cx="732" cy="331" r="22"/></g><g fill="#37b57b"><circle cx="732" cy="429" r="22"/><circle cx="600" cy="478" r="22"/><circle cx="468" cy="429" r="22"/><circle cx="468" cy="331" r="22"/></g></g>
+<g fill="#f4f7fb" font-family="system-ui,sans-serif" font-size="12"><text x="626" y="286">Google Gemini</text><text x="758" y="335">Groq</text><text x="758" y="433">Mem0</text><text x="626" y="482">Neo4j</text><text x="494" y="433">SQLite</text><text x="451" y="302">Sandy</text></g>
+</svg>

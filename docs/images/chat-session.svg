@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 372" role="img" aria-label="Terminal output of a Sandy chat session">
+<rect width="860" height="372" rx="10" fill="#10131a"/>
+<g font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#e8edf5" xml:space="preserve">
+<text x="20" y="34" fill="#37b57b">Sandy is ready.</text>
+<text x="20" y="56" fill="#aab7cc">Commands: /remember &lt;text&gt; | /memories | /search &lt;query&gt; | /voice | exit</text>
+<text x="20" y="92"><tspan fill="#5b8def">You:</tspan> Who are you?</text>
+<text x="20" y="114"><tspan fill="#e09f3e">Sandy:</tspan> I am Sandy.</text>
+<text x="20" y="144"><tspan fill="#5b8def">You:</tspan> /remember Sandy stores its local memories in SQLite</text>
+<text x="20" y="166"><tspan fill="#e09f3e">Sandy:</tspan> Memory saved (memory-6c4989a5f6434d6897b72e4b4a62e90d).</text>
+<text x="20" y="196"><tspan fill="#5b8def">You:</tspan> Where does Sandy store its local memories?</text>
+<text x="20" y="218"><tspan fill="#e09f3e">Sandy:</tspan> Sandy stores its local memories in SQLite.</text>
+<text x="20" y="248"><tspan fill="#5b8def">You:</tspan> Can you read my files?</text>
+<text x="20" y="270"><tspan fill="#e09f3e">Sandy:</tspan> I cannot access your bank account or personal files. Sandy has no such</text>
+<text x="20" y="290">capability unless one is explicitly registered, authorized, and approved.</text>
+<text x="20" y="320"><tspan fill="#5b8def">You:</tspan> exit</text>
+<text x="20" y="342">Goodbye.</text>
+</g>
+</svg>
